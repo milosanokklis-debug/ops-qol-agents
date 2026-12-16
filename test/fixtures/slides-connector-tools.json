@@ -1,0 +1,356 @@
+{
+ "recorded": "2026-12-16",
+ "source": "claude -p 2.1.328 on agent@zeepo, connectors claude.ai Google Drive and claude.ai Google Slides, via ToolSearch",
+ "tools": {
+  "mcp__claude_ai_Google_Drive__copy_file": {
+   "description": "Request to copy a file.",
+   "properties": {
+    "fileId": {
+     "description": "Required. The ID of the file to copy.",
+     "type": "string"
+    },
+    "parentId": {
+     "description": "The parent id of the newly created file. If empty, the file will be created with the same parent as the original file.",
+     "type": "string"
+    },
+    "pregeneratedId": {
+     "description": "Optional. The pregenerated id of the newly created file, obtained from the `generate_ids` tool. Supported for binary/blob files; not supported for native Google Workspace document types.",
+     "type": "string"
+    },
+    "title": {
+     "description": "The title of the newly created file. If empty, the title will be 'Copy of {original file title}'.",
+     "type": "string"
+    }
+   },
+   "required": [
+    "fileId"
+   ],
+   "type": "object"
+  },
+  "mcp__claude_ai_Google_Drive__get_file_metadata": {
+   "description": "Request to get the file.",
+   "properties": {
+    "excludeContentSnippets": {
+     "description": "If `true`, the content snippet will be excluded from the response. Must not be set to `true` if `snippetVerbosity` is specified.",
+     "type": "boolean"
+    },
+    "fileId": {
+     "description": "Required. The ID of the file to retrieve.",
+     "type": "string"
+    },
+    "includeExternalityState": {
+     "description": "Optional. When true, also returns `externality_state`. Defaults to `false`.",
+     "type": "boolean"
+    },
+    "includeRichMetadata": {
+     "description": "Optional. When true, also returns `owner_name`, `last_modifying_user_name`, `last_modifying_user_email`, `visibility`, `last_commented_time`, and `publish_metadata`. Defaults to `false`.",
+     "type": "boolean"
+    },
+    "snippetVerbosity": {
+     "description": "Optional. Set to specify how verbose the snippets should be. Defaults to `DETAILED` if not set. Must not be set if `excludeContentSnippets` is `true`.",
+     "enum": [
+      "UNSPECIFIED",
+      "BRIEF",
+      "MEDIUM",
+      "DETAILED",
+      "MAX_ALLOWED"
+     ],
+     "type": "string",
+     "x-google-enum-descriptions": [
+      "",
+      "Limits the returned snippet to about 1000 characters.",
+      "Limits the returned snippet to about 2500 characters.",
+      "Limits the returned snippet to about 5000 characters.",
+      "The verbosity is greatly increased, limited by the overall response size."
+     ]
+    }
+   },
+   "required": [
+    "fileId"
+   ],
+   "type": "object"
+  },
+  "mcp__claude_ai_Google_Drive__create_file": {
+   "$defs": {
+    "AppProperty": {
+     "description": "A custom name/value property attached to a file by an app.",
+     "properties": {
+      "isPublic": {
+       "description": "Optional. Whether the property is public. Public properties are visible to, and editable by, any app with access to the file. Private properties are only visible to, and editable by, the app that created them. When `isPublic` is omitted, the property is private. A public and a private property may share the same name.",
+       "type": "boolean"
+      },
+      "name": {
+       "description": "Required. The name of the property.",
+       "type": "string"
+      },
+      "value": {
+       "description": "Optional. The value of the property.",
+       "type": "string"
+      }
+     },
+     "required": [
+      "name"
+     ],
+     "type": "object"
+    }
+   },
+   "description": "Request to upload a file.",
+   "properties": {
+    "addAppProperties": {
+     "description": "Optional. App properties to add to the new file (see `isPublic` for visibility). `value` may be empty or omitted, for a name-only property such as a tag. Don't store secrets or personal data in app properties.",
+     "items": {
+      "$ref": "#/$defs/AppProperty"
+     },
+     "type": "array"
+    },
+    "base64Content": {
+     "description": "Optional. The base64 encoded content to upload. It's an error to set this and `textContent`.",
+     "type": "string"
+    },
+    "content": {
+     "deprecated": true,
+     "description": "Deprecated: Use `base64Content` or `textContent` instead. The content of the file encoded as base64. The content field should always be base64 encoded regardless of the mime type of the file.",
+     "type": "string"
+    },
+    "contentMimeType": {
+     "description": "The mime type of the content being uploaded. Required when any type of content is provided.",
+     "type": "string"
+    },
+    "disableConversionToGoogleType": {
+     "description": "Set to true to retain the passed in content mime type and not convert to a Google type. For example, without this a `text/plain` content mime type will be converted to to `application/vnd.google-apps.document`. Has no effect for types that do not have a Google equivalent.",
+     "type": "boolean"
+    },
+    "inheritedPermissionsDisabled": {
+     "description": "Set to true to disable inherited permissions on the created folder, restricting access to only users with direct permissions on the folder.",
+     "type": "boolean"
+    },
+    "mimeType": {
+     "deprecated": true,
+     "description": "Deprecated: DO NOT USE!! Set `contentMimeType` instead.",
+     "type": "string"
+    },
+    "parentId": {
+     "description": "The parent id of the file.",
+     "type": "string"
+    },
+    "pregeneratedId": {
+     "description": "Optional. The pregenerated id of the file to create, obtained from the `generate_ids` tool. Supported for binary/blob files and folders (`application/vnd.google-apps.folder`); not supported for native Google Workspace document types. When uploading content with a pregenerated id, `disableConversionToGoogleType` must be set to true.",
+     "type": "string"
+    },
+    "textContent": {
+     "description": "Optional. The (UTF-8) text content to upload. It's an error to set this and `base64Content`.",
+     "type": "string"
+    },
+    "title": {
+     "description": "Required. The title of the file.",
+     "type": "string"
+    }
+   },
+   "required": [
+    "title"
+   ],
+   "type": "object"
+  },
+  "mcp__claude_ai_Google_Drive__share_file": {
+   "description": "Request to share a file.",
+   "properties": {
+    "chatSpaceId": {
+     "description": "Optional. The ID of the Chat space to share with, in the format `spaces/{space}`. Exactly one of `emailAddress`, `chatSpaceId`, or `permissionId` must be provided.",
+     "type": "string"
+    },
+    "emailAddress": {
+     "description": "Optional. The email address of the user or group to share with. Exactly one of `emailAddress`, `chatSpaceId`, or `permissionId` must be provided.",
+     "type": "string"
+    },
+    "expirationTime": {
+     "description": "Optional. The time at which this permission will expire. If not set, the permission does not expire. Expiration times have the following restrictions: * They can only be set on `user` and `group` permissions (including Chat spaces). * The time must be in the future. * The time cannot be more than a year in the future. * For folders, expiration time can only be set when `role` is `reader`. * Expiration time cannot be set on Shared Drive root folders.",
+     "format": "date-time",
+     "type": "string"
+    },
+    "fileId": {
+     "description": "Required. The ID of the file, folder, or shared drive to share. Sharing a shared drive adds the recipient as a member.",
+     "type": "string"
+    },
+    "permissionId": {
+     "description": "Optional. The permission ID to share with. Set to `\"anyoneWithLink\"` for public link sharing. Exactly one of `emailAddress`, `chatSpaceId`, or `permissionId` must be provided.",
+     "type": "string"
+    },
+    "role": {
+     "description": "Required. The role to grant. Supported roles (in descending order of access level): * `organizer` (shared drives only) * `fileOrganizer` (shared drives and folders in shared drives) * `writer` * `commenter` * `reader`",
+     "type": "string"
+    }
+   },
+   "required": [
+    "fileId",
+    "role"
+   ],
+   "type": "object"
+  },
+  "mcp__claude_ai_Google_Drive__trash_file": {
+   "description": "Request to trash a file.",
+   "properties": {
+    "fileId": {
+     "description": "Required. The ID of the file to trash.",
+     "type": "string"
+    }
+   },
+   "required": [
+    "fileId"
+   ],
+   "type": "object"
+  },
+  "mcp__claude_ai_Google_Slides__read_presentation": {
+   "description": "Request to read a presentation.",
+   "properties": {
+    "commentsIncluded": {
+     "description": "Optional. If true, comments will be included in the response. By default, comments are not included.",
+     "type": "boolean"
+    },
+    "fields": {
+     "description": "Optional. A field mask specifying which subset of properties to return. Paths MUST accurately match the Google Slides REST API JSON resource structure (e.g. Presentation, Page, PageElement, Shape, Image, Table, Line, Video, TextContent). IMPORTANT GUIDELINES: - Always use targeted field masks rather than fetching unmasked or generic full presentation objects. - Syntax: Supports dot notation and subselection parentheses (e.g. `slides.pageElements(objectId,shape.text)` or `slides.pageElements.objectId,slides.pageElements.shape.text`). - Only include the fields you need.",
+     "items": {
+      "type": "string"
+     },
+     "type": "array"
+    },
+    "presentationId": {
+     "description": "Required. The ID of the presentation to read content from.",
+     "type": "string"
+    }
+   },
+   "required": [
+    "presentationId"
+   ],
+   "type": "object"
+  },
+  "mcp__claude_ai_Google_Slides__read_slide_page": {
+   "description": "Request to read a single presentation page.",
+   "properties": {
+    "commentsIncluded": {
+     "description": "Optional. If true, comments will be included in the response. By default, comments are not included.",
+     "type": "boolean"
+    },
+    "fields": {
+     "description": "Optional. A field mask specifying which subset of properties to return for the slide page. Paths MUST accurately match the Google Slides REST API resource structure (e.g. Page, PageElement, Shape, Image, Table, Line, Video, TextContent). IMPORTANT GUIDELINES: - Always use targeted field masks rather than fetching unmasked or generic full page objects. - Syntax: Supports dot notation and subselection parentheses (e.g. `pageElements(objectId,shape.text)` or `pageElements.objectId,pageElements.shape.text`). - Only include the fields you need.",
+     "items": {
+      "type": "string"
+     },
+     "type": "array"
+    },
+    "pageId": {
+     "description": "Required. The ID of the slide page to retrieve.",
+     "type": "string"
+    },
+    "presentationId": {
+     "description": "Required. The ID of the presentation containing the page.",
+     "type": "string"
+    }
+   },
+   "required": [
+    "presentationId",
+    "pageId"
+   ],
+   "type": "object"
+  },
+  "mcp__claude_ai_Google_Slides__read_slide_page_thumbnail": {
+   "$defs": {
+    "ThumbnailProperties": {
+     "description": "Provides control over page thumbnail creation.",
+     "properties": {
+      "mimeType": {
+       "description": "Optional. The optional mime type of the thumbnail image. If a mime type is not specified, the default mime type is PNG.",
+       "enum": [
+        "MIME_TYPE_UNSPECIFIED",
+        "PNG"
+       ],
+       "type": "string",
+       "x-google-enum-descriptions": [
+        "The unspecified mime type.",
+        "PNG mime type."
+       ]
+      },
+      "thumbnailSize": {
+       "description": "Optional. The optional thumbnail image size. If a thumbnail size is not specified, the server chooses a default size of the image.",
+       "enum": [
+        "THUMBNAIL_SIZE_UNSPECIFIED",
+        "LARGE",
+        "MEDIUM",
+        "SMALL",
+        "WIDTH2000_PX"
+       ],
+       "type": "string",
+       "x-google-enum-descriptions": [
+        "The default thumbnail image size. The unspecified thumbnail size implies that the server chooses the size of the image in a way that might vary in the future.",
+        "The thumbnail image width of 1600px.",
+        "The thumbnail image width of 800px.",
+        "The thumbnail image width of 200px.",
+        "The thumbnail image width of 2000px."
+       ]
+      }
+     },
+     "type": "object"
+    }
+   },
+   "description": "Request to read a thumbnail representation of a single slide page in a presentation.",
+   "properties": {
+    "pageId": {
+     "description": "Required. The ID of the slide page to retrieve a thumbnail for.",
+     "type": "string"
+    },
+    "presentationId": {
+     "description": "Required. The ID of the presentation containing the page to retrieve a thumbnail for.",
+     "type": "string"
+    },
+    "thumbnailProperties": {
+     "$ref": "#/$defs/ThumbnailProperties",
+     "description": "Optional. The optional properties of the thumbnail image to be returned."
+    }
+   },
+   "required": [
+    "presentationId",
+    "pageId"
+   ],
+   "type": "object"
+  },
+  "mcp__claude_ai_Google_Slides__update_presentation": {
+   "$defs": {
+    "WriteControl": {
+     "description": "Provides control over how write requests are executed.",
+     "properties": {
+      "requiredRevisionId": {
+       "description": "The revision ID of the presentation required for the write request. If specified and the required revision ID doesn't match the presentation's current revision ID, the request is not processed and returns a 400 bad request error.",
+       "type": "string"
+      }
+     },
+     "type": "object"
+    }
+   },
+   "description": "Request to update a presentation.",
+   "properties": {
+    "presentationId": {
+     "description": "Required. The ID of the presentation to update.",
+     "type": "string"
+    },
+    "requests": {
+     "description": "Required. A list of batchUpdate requests, using the schema and semantics documented at https://developers.google.com/workspace/slides/api/reference/rest/v1/presentations/request",
+     "items": {
+      "additionalProperties": {
+       "description": "Properties of the object."
+      },
+      "type": "object"
+     },
+     "type": "array"
+    },
+    "writeControl": {
+     "$ref": "#/$defs/WriteControl",
+     "description": "Optional. Provides control over how write requests are executed."
+    }
+   },
+   "required": [
+    "presentationId",
+    "requests"
+   ],
+   "type": "object"
+  }
+ }
+}
