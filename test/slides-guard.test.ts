@@ -32,9 +32,9 @@ function setup(allow: string[], extra: Record<string, unknown> = {}) {
       input: JSON.stringify({ hook_event_name: event, tool_name: tool, tool_input: input, ...(response === undefined ? {} : { tool_response: response }) }),
       encoding: "utf8",
     });
-    assert.ok(r.status === 0 || r.status === 2, `guard exit ${r.status}: ${r.stderr}`);
+    assert.equal(r.status, 0, `guard exit ${r.status}: ${r.stderr}`);
     const out = r.stdout.trim() ? JSON.parse(r.stdout) : {};
-    return { status: r.status, denied: r.status === 2 || out?.hookSpecificOutput?.permissionDecision === "deny" };
+    return { status: r.status, denied: out?.hookSpecificOutput?.permissionDecision === "deny" };
   };
   const pre = (tool: string, input: unknown) => call("PreToolUse", tool, input).denied;
   const auditLines = () => readFileSync(audit, "utf8").trim().split("\n").map((l) => JSON.parse(l));
@@ -106,4 +106,48 @@ test("AC-3.5 a dry run may read the template, and nothing else", () => {
   const g = setup([`${S}read_presentation`], { copyId: undefined, readTemplate: true });
   assert.equal(g.pre(`${S}read_presentation`, { presentationId: T }), false);
   assert.equal(g.pre(`${S}update_presentation`, { presentationId: T, requests: REQUESTS }), true);
+});
+
+test("AC-3.2 arguments outside each tool's list are denied (no other folder, no deprecated aliases)", () => {
+  const g = setup(ALL);
+  g.call("PostToolUse", `${D}create_file`, { title: "x" }, { id: I });
+  assert.equal(g.pre(`${D}copy_file`, { fileId: T, title: "Demo", parentId: "SOME_FOLDER" }), true);
+  assert.equal(g.pre(`${D}create_file`, { title: "c", base64Content: "sha256:ab:/data/chart.png", contentMimeType: "image/png", parentId: "F" }), true);
+  assert.equal(g.pre(`${D}create_file`, { title: "c", base64Content: "sha256:ab:/data/chart.png", contentMimeType: "image/png", mimeType: "x" }), true);
+  assert.equal(g.pre(`${D}share_file`, { fileId: I, role: "reader", permissionId: "anyoneWithLink", expirationTime: "2030-01-01T00:00:00Z" }), true);
+  assert.equal(g.pre(`${S}update_presentation`, { presentationId: C, requests: REQUESTS, writeControl: {} }), true);
+  assert.equal(g.pre(`${D}create_file`, { title: "c", base64Content: "sha256:ab:/data/chart.png", contentMimeType: "image/png", disableConversionToGoogleType: true }), false);
+});
+
+test("AC-3.2 share and trash never reach the copy or the template; reads need the copy", () => {
+  const g = setup([...ALL, `${S}read_slide_page`, `${S}read_slide_page_thumbnail`]);
+  g.call("PostToolUse", `${D}copy_file`, { fileId: T }, [{ type: "text", text: JSON.stringify({ id: C }) }]);
+  assert.equal(g.pre(`${D}get_file_metadata`, { fileId: C, excludeContentSnippets: true }), false);
+  assert.equal(g.pre(`${D}trash_file`, { fileId: C }), true);
+  assert.equal(g.pre(`${D}share_file`, { fileId: C, role: "reader", permissionId: "anyoneWithLink" }), true);
+  assert.equal(g.pre(`${S}read_slide_page`, { presentationId: C, pageId: "p1" }), false);
+  assert.equal(g.pre(`${S}read_slide_page_thumbnail`, { presentationId: C, pageId: "p1", thumbnailProperties: { thumbnailSize: "MEDIUM" } }), false);
+  assert.equal(g.pre(`${S}read_presentation`, { presentationId: "OTHER" }), true);
+  assert.equal(g.pre(`${S}update_presentation`, { presentationId: "OTHER", requests: REQUESTS }), true);
+});
+
+test("AC-3.1 the request hash ignores key order", () => {
+  const g = setup(ALL);
+  const reordered = [{ insertText: { text: "Hello", objectId: "qol_s01_t" } }, { deleteObject: { objectId: "p1" } }];
+  assert.equal(g.pre(`${S}update_presentation`, { requests: reordered, presentationId: C }), false);
+});
+
+test("AC-3.4 an unknown hook event fails closed; PostToolUse of a tool off the list is not recorded", () => {
+  const g = setup(ALL);
+  assert.throws(() => g.call("Elsewhere", `${S}read_presentation`, { presentationId: C }));
+  g.call("PostToolUse", `${D}search_files`, { query: "x" }, { id: "Z" });
+  assert.equal(g.pre(`${D}trash_file`, { fileId: "Z" }), true);
+});
+
+test("AC-3.3 a denied call's input is in the audit log", () => {
+  const g = setup(ALL);
+  g.pre(`${D}share_file`, { fileId: "F", role: "writer", emailAddress: "x@example.com" });
+  const [l] = g.auditLines();
+  assert.equal(l.input.role, "writer");
+  assert.equal(l.input.emailAddress, "x@example.com");
 });
