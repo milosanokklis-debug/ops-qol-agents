@@ -33,7 +33,7 @@ export interface ToolRecord {
 
 const canon = (v: unknown): string =>
   Array.isArray(v) ? `[${v.map(canon).join(",")}]`
-  : v && typeof v === "object" ? `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${canon((v as Record<string, unknown>)[k])}`).join(",")}}`
+  : v && typeof v === "object" ? `{${Object.keys(v).filter((k) => (v as Record<string, unknown>)[k] !== undefined).sort().map((k) => `${JSON.stringify(k)}:${canon((v as Record<string, unknown>)[k])}`).join(",")}}`
   : JSON.stringify(v);
 
 /** SHA-256 of the requests' canonical JSON (object keys sorted at every level). */
@@ -83,14 +83,31 @@ export function createdIds(results: ToolRecord[], tool: "copy_file" | "create_fi
 
 const str = (v: unknown): v is string => typeof v === "string" && v.length > 0;
 
+/** The arguments each tool may get; any other argument (another folder, a deprecated alias) is denied. */
+const ARGS: Record<string, string[]> = {
+  copy_file: ["fileId", "title"],
+  get_file_metadata: ["fileId", "excludeContentSnippets"],
+  read_presentation: ["presentationId", "fields"],
+  read_slide_page: ["presentationId", "pageId", "fields"],
+  read_slide_page_thumbnail: ["presentationId", "pageId", "thumbnailProperties"],
+  update_presentation: ["presentationId", "requests"],
+  create_file: ["title", "base64Content", "contentMimeType", "disableConversionToGoogleType"],
+  share_file: ["fileId", "role", "permissionId"],
+  trash_file: ["fileId"],
+};
+
 /** null = allow; else the reason to deny. */
 export function decide(spec: GuardSpec, tool: string, input: unknown): string | null {
   if (!spec.allow.includes(tool)) return "tool not allowed in this phase";
   if (!input || typeof input !== "object" || Array.isArray(input)) return "input is not an object";
   const a = input as Record<string, unknown>;
+  const name = short(tool);
+  const extra = Object.keys(a).filter((k) => !ARGS[name]?.includes(k));
+  if (!ARGS[name]) return "tool has no guard rule";
+  if (extra.length) return `unexpected arguments: ${extra.join(", ")}`;
   const copy = spec.copyId && spec.copyId !== spec.templateId ? spec.copyId : null;
   const uploads = () => createdIds(readResults(spec.results), "create_file");
-  switch (short(tool)) {
+  switch (name) {
     case "copy_file":
       return a.fileId === spec.templateId ? null : "copy_file source is not the template";
     case "get_file_metadata":
@@ -106,25 +123,15 @@ export function decide(spec: GuardSpec, tool: string, input: unknown): string | 
       if (!Array.isArray(a.requests)) return "requests missing";
       return spec.requestHashes?.includes(requestsHash(a.requests)) ? null : "requests differ from the generated ones";
     case "create_file":
-      if (a.textContent !== undefined || a.content !== undefined) return "only file-reference uploads";
       if (a.contentMimeType !== "image/png" && a.contentMimeType !== "image/jpeg") return "not a PNG or JPEG upload";
       return str(a.base64Content) && spec.uploads?.includes(a.base64Content) ? null : "upload is not one of the run's images";
     case "share_file":
       if (!str(a.fileId) || !uploads().includes(a.fileId)) return "file not uploaded in this run";
-      if (a.emailAddress !== undefined || a.chatSpaceId !== undefined) return "share is not anyone-with-link";
       return a.role === "reader" && a.permissionId === "anyoneWithLink" ? null : "share is not anyone-with-link reader";
-    case "trash_file":
-      return str(a.fileId) && uploads().includes(a.fileId) ? null : "file not uploaded in this run";
     default:
-      return "tool has no guard rule";
+      return str(a.fileId) && uploads().includes(a.fileId) ? null : "file not uploaded in this run";
   }
 }
-
-const quote = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
-
-/** The hook command for runModel's connector mode. `|| exit 2`: a guard that cannot even start blocks the call too. */
-export const guardHook = (specFile: string) =>
-  `${quote(process.execPath)} --no-warnings ${quote(import.meta.filename)} ${quote(specFile)} || exit 2`;
 
 interface HookInput {
   hook_event_name?: unknown;
@@ -148,7 +155,8 @@ export function handle(spec: GuardSpec, h: HookInput): string {
   if (h.hook_event_name !== "PreToolUse") throw new Error("unexpected hook event");
   const reason = decide(spec, tool, h.tool_input);
   const hash = Array.isArray(a.requests) ? { requestsHash: requestsHash(a.requests) } : {};
-  log({ event: "PreToolUse", decision: reason ? "deny" : "allow", ...(reason ? { reason } : {}), ...hash });
+  const denied = reason ? { reason, input: h.tool_input ?? null } : {};
+  log({ event: "PreToolUse", decision: reason ? "deny" : "allow", ...denied, ...hash });
   if (!reason) return "";
   return JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: `slides guard: ${reason}` } });
 }
