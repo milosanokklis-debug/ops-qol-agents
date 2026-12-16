@@ -10,6 +10,48 @@ import { paths, type Env } from "./paths.ts";
 import { reportRun, type Feed, type RunReport } from "./report.ts";
 
 export class ModelError extends Error {}
+/** A claude.ai connector the call needs is not connected (or Claude Code is signed in with a setup token only). */
+export class ConnectorsMissingError extends ModelError {}
+
+/** The claude.ai connector tools seen on 2026-12-16 (docs/slides-connectors.md). In connector mode every one of these
+ *  not in `allow` is passed as --disallowedTools, and a server listed without tools as a whole. */
+const CLAUDE_AI_TOOLS: Record<string, string[]> = {
+  Google_Drive: [
+    "copy_file", "create_file", "download_file_content", "get_file_metadata", "get_file_permissions", "get_shared_drive_metadata",
+    "list_file_revisions", "list_recent_files", "list_shared_drives", "read_file_content", "request_access", "search_files",
+    "share_file", "trash_file", "update_file",
+  ],
+  Google_Slides: ["read_presentation", "read_slide_page", "read_slide_page_thumbnail", "update_presentation"],
+  Google_Docs: [],
+  Google_Calendar: [],
+  Gmail: [],
+  Figma: [],
+  Claude_Docs: [],
+};
+
+function disallowed(allow: string[]): string[] {
+  return Object.entries(CLAUDE_AI_TOOLS).flatMap(([server, tools]) => {
+    const prefix = `mcp__claude_ai_${server}`;
+    if (!tools.length) return [prefix];
+    return tools.map((t) => `${prefix}__${t}`).filter((t) => !allow.includes(t));
+  });
+}
+
+/** "mcp__claude_ai_Google_Drive__copy_file" -> "claude.ai Google Drive", the name in the init event's mcp_servers. */
+const serverName = (tool: string) => "claude.ai " + tool.slice("mcp__claude_ai_".length).split("__")[0].replace(/_/g, " ");
+
+/** The servers among `needed` that the stream-json init event does not list as connected. */
+function notConnected(stdout: string, needed: string[]): string[] {
+  const init = stdout.split("\n").map((l) => {
+    try {
+      return JSON.parse(l) as { type?: unknown; subtype?: unknown; mcp_servers?: unknown };
+    } catch {
+      return null;
+    }
+  }).find((o) => o?.type === "system" && o.subtype === "init");
+  const servers = Array.isArray(init?.mcp_servers) ? (init.mcp_servers as { name?: unknown; status?: unknown }[]) : [];
+  return needed.filter((n) => !servers.some((s) => s.name === n && s.status === "connected"));
+}
 
 export interface ModelCall<T> {
   /** The feed the call is for; its run is reported to the hub as agent `qol:<feed>`. */
@@ -27,6 +69,9 @@ export interface ModelCall<T> {
   /** Images the model sees with the prompt (base64). When set, the call uses stream-json in and out, since plain-text
    *  stdin cannot carry them; structured_output then comes on the stream's final "result" line. */
   images?: ModelImage[];
+  /** Connector mode: the child uses the machine's full claude.ai login (no setup token) and may call exactly the
+   *  listed claude.ai connector tools, each one checked first by `hook` (a PreToolUse and PostToolUse command). */
+  connectors?: { allow: string[]; hook: string };
 }
 
 export type ImageMime = "image/png" | "image/jpeg" | "image/gif" | "image/webp";
@@ -81,11 +126,17 @@ export function subscriptionToken(env: Env): { token: string; source: TokenSourc
   return { token, source: "file" };
 }
 
-function childEnv(env: Env): NodeJS.ProcessEnv {
+function childEnv(env: Env, connectors: boolean): NodeJS.ProcessEnv {
   const out: NodeJS.ProcessEnv = {};
   for (const [k, v] of Object.entries(env)) {
     // No API keys, endpoints or other providers: the child uses the Claude subscription login only.
     if (v !== undefined && !k.startsWith("ANTHROPIC_") && !k.startsWith("CLAUDE_CODE_USE_")) out[k] = v;
+  }
+  if (connectors) {
+    // A setup token gets no connectors: the child must use the claude.ai login in ~/.claude.
+    delete out.CLAUDE_CODE_OAUTH_TOKEN;
+    delete out.ENABLE_CLAUDEAI_MCP_SERVERS;
+    return out;
   }
   const found = subscriptionToken(env);
   if (found) out.CLAUDE_CODE_OAUTH_TOKEN = found.token;
@@ -145,8 +196,10 @@ function runReport(startedAt: string, alias: string, r: CliResult | null, done: 
 
 export async function runModel<T>(call: ModelCall<T>, env: Env): Promise<T> {
   const bin = env.OPS_PC_CLAUDE_BIN || "claude";
-  const stream = !!call.images?.length;
+  const conn = call.connectors;
+  const stream = !!call.images?.length || !!conn;
   const model = call.model || env.OPS_PC_MODEL || DEFAULT_MODEL;
+  const hook = conn && [{ matcher: "*", hooks: [{ type: "command", command: conn.hook }] }];
   const args = [
     "-p",
     "--model", model,
@@ -154,10 +207,12 @@ export async function runModel<T>(call: ModelCall<T>, env: Env): Promise<T> {
     "--json-schema", JSON.stringify(call.schema),
     "--no-session-persistence",
     "--setting-sources", "user",
-    "--strict-mcp-config",
+    ...(conn ? [] : ["--strict-mcp-config"]),
     "--disable-slash-commands",
-    "--tools", (call.tools ?? []).join(","),
-    ...(call.tools?.length ? ["--allowedTools", call.tools.join(",")] : []),
+    "--tools", conn ? "" : (call.tools ?? []).join(","),
+    ...(conn
+      ? ["--allowedTools", conn.allow.join(","), "--disallowedTools", disallowed(conn.allow).join(","), "--settings", JSON.stringify({ hooks: { PreToolUse: hook, PostToolUse: hook } })]
+      : call.tools?.length ? ["--allowedTools", call.tools.join(",")] : []),
     "--permission-mode", "dontAsk",
   ];
   const cwd = paths(env).stateDir;
@@ -170,17 +225,19 @@ export async function runModel<T>(call: ModelCall<T>, env: Env): Promise<T> {
   let done = false;
   try {
     const stdout = await new Promise<string>((resolve, reject) => {
-      const child = spawn(bin, args, { env: childEnv(env), cwd, stdio: ["pipe", "pipe", "ignore"], timeout });
+      const child = spawn(bin, args, { env: childEnv(env, !!conn), cwd, stdio: ["pipe", "pipe", "ignore"], timeout });
       child.on("spawn", () => (started = true));
       const chunks: Buffer[] = [];
       child.stdout.on("data", (c: Buffer) => chunks.push(c));
       child.on("error", (e) => reject(new ModelError(`could not start ${bin}: ${(e as NodeJS.ErrnoException).code ?? "error"}`)));
       child.on("close", (code, signal) => {
-        if (code === 0) resolve(Buffer.concat(chunks).toString("utf8"));
+        const missing = conn ? notConnected(Buffer.concat(chunks).toString("utf8"), [...new Set(conn.allow.map(serverName))]) : [];
+        if (missing.length) reject(new ConnectorsMissingError(`claude.ai connectors not connected: ${missing.join(", ")}`));
+        else if (code === 0) resolve(Buffer.concat(chunks).toString("utf8"));
         else reject(new ModelError(`${bin} -p failed (${signal ? `signal ${signal}` : `exit ${code}`})`));
       });
       child.stdin.on("error", () => {});
-      child.stdin.end(stream ? userMessage(call.prompt, call.images!) : call.prompt);
+      child.stdin.end(stream ? userMessage(call.prompt, call.images ?? []) : call.prompt);
     });
 
     let parsed: CliResult;
