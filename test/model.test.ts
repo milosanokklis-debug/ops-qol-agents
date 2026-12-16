@@ -2,6 +2,7 @@ import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, writeFileSync, mkdirSync, chmodSync } from "node:fs";
 import { join } from "node:path";
+import * as model from "../src/common/model.ts";
 import { runModel, ModelError } from "../src/common/model.ts";
 import { main } from "../src/cli.ts";
 import { loadPrivateKey, publicKeyOf, setDevice } from "../src/common/device.ts";
@@ -281,4 +282,71 @@ test("AC-2.1 negative, fractional or non-number usage fields are left out of the
   const { run_key: _k, started_at: _s, ended_at: _e, ...rest } = r;
   assert.deepEqual(rest, { role: "qol", agent: "qol:email", outcome: "done", model: "sonnet" });
   await hub.close();
+});
+
+const READ = "mcp__claude_ai_Google_Slides__read_presentation";
+const HOOK = "/opt/guard 'spec file.json'";
+
+function childEnvOf(dir: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const line of readFileSync(join(dir, "env"), "utf8").split("\n")) {
+    const i = line.indexOf("=");
+    if (i > 0 && !["PWD", "SHLVL", "_", "OLDPWD"].includes(line.slice(0, i))) out[line.slice(0, i)] = line.slice(i + 1);
+  }
+  return out;
+}
+
+test("AC-2.1 connector mode: no strict MCP, no built-in tools, exactly the allowed connector tools, a guard hook, the claude.ai login", async () => {
+  const { dir, env } = setup();
+  await runModel(
+    { feed: "slides", prompt: PROMPT, schema: SCHEMA, validate, connectors: { allow: [READ], hook: HOOK } },
+    { ...env, CLAUDE_CODE_OAUTH_TOKEN: "setup-token", ENABLE_CLAUDEAI_MCP_SERVERS: "false" },
+  );
+  const argv = readFileSync(join(dir, "argv"), "utf8").trim().split("\n");
+  assert.ok(!argv.includes("--strict-mcp-config"));
+  assert.equal(argv[argv.indexOf("--tools") + 1], "");
+  assert.equal(argv[argv.indexOf("--allowedTools") + 1], READ);
+  assert.equal(argv[argv.indexOf("--setting-sources") + 1], "user");
+  assert.ok(argv.includes("--disable-slash-commands"));
+  assert.equal(argv[argv.indexOf("--permission-mode") + 1], "dontAsk");
+  assert.equal(argv[argv.indexOf("--output-format") + 1], "stream-json");
+  const denied = argv[argv.indexOf("--disallowedTools") + 1].split(",");
+  assert.ok(!denied.includes(READ));
+  for (const t of ["mcp__claude_ai_Google_Slides__update_presentation", "mcp__claude_ai_Google_Drive__search_files", "mcp__claude_ai_Google_Drive__read_file_content", "mcp__claude_ai_Gmail", "mcp__claude_ai_Figma"]) {
+    assert.ok(denied.includes(t), t);
+  }
+  const settings = JSON.parse(argv[argv.indexOf("--settings") + 1]);
+  assert.equal(settings.hooks.PreToolUse[0].hooks[0].type, "command");
+  assert.equal(settings.hooks.PreToolUse[0].hooks[0].command, HOOK);
+  assert.equal(settings.hooks.PreToolUse[0].matcher, "*");
+  const child = childEnvOf(dir);
+  assert.equal(child.CLAUDE_CODE_OAUTH_TOKEN, undefined);
+  assert.equal(child.ENABLE_CLAUDEAI_MCP_SERVERS, undefined);
+});
+
+test("AC-2.1 connector mode ignores the keyring setup token", async () => {
+  const { t, dir, env } = setup();
+  mkdirSync(join(t.secretDir, "store"), { recursive: true });
+  writeFileSync(join(t.secretDir, "store", "service=claude-code;account=oauth-token;"), "fake-oauth-token");
+  await runModel({ feed: "slides", prompt: PROMPT, schema: SCHEMA, validate, connectors: { allow: [READ], hook: HOOK } }, env);
+  assert.equal(childEnvOf(dir).CLAUDE_CODE_OAUTH_TOKEN, undefined);
+});
+
+test("AC-2.1 connector mode: a connector that is not connected is a ConnectorsMissingError", async () => {
+  const { env } = setup();
+  await assert.rejects(
+    runModel({ feed: "slides", prompt: PROMPT, schema: SCHEMA, validate, connectors: { allow: [READ], hook: HOOK } }, { ...env, FAKE_CLAUDE_CONNECTORS: "missing" }),
+    (e: unknown) => typeof model.ConnectorsMissingError === "function" && e instanceof model.ConnectorsMissingError && /claude\.ai Google Slides/.test((e as Error).message),
+  );
+});
+
+test("AC-2.2 without connectors argv and env are what they were before connector mode (snapshot)", async () => {
+  const { dir, env } = setup();
+  const parent = { ...env, CLAUDE_CODE_OAUTH_TOKEN: "env-token", ENABLE_CLAUDEAI_MCP_SERVERS: "false" };
+  await runModel({ feed: "email", prompt: PROMPT, schema: SCHEMA, validate }, parent);
+  assert.deepEqual(readFileSync(join(dir, "argv"), "utf8").trim().split("\n"), [
+    "-p", "--model", "sonnet", "--output-format", "json", "--json-schema", JSON.stringify(SCHEMA), "--no-session-persistence",
+    "--setting-sources", "user", "--strict-mcp-config", "--disable-slash-commands", "--tools", "", "--permission-mode", "dontAsk",
+  ]);
+  assert.deepEqual(childEnvOf(dir), Object.fromEntries(Object.entries(parent).filter(([, v]) => v !== undefined)));
 });
