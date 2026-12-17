@@ -61,3 +61,20 @@ test("AC-6.1 an upload that never happened is an open issue and nothing is inser
   assert.match(issues[0], /chart\.png/);
   assert.ok(!s.calls().some((c) => c.tool === `${S}update_presentation`));
 });
+
+test("AC-6.1 every upload of the run is trashed, also a repeated upload of the same file", async () => {
+  const s = slidesSetup();
+  scripts(s, "ok");
+  const FIRST = "UPLOADfirst_0123456789";
+  s.script("upload", [
+    { tool: `${D}create_file`, input: { title: "chart.png", base64Content: REF, contentMimeType: "image/png", disableConversionToGoogleType: true }, response: textResponse({ id: FIRST }) },
+    { tool: `${D}share_file`, input: { fileId: FIRST, role: "reader", permissionId: "anyoneWithLink" }, response: textResponse({ shareableLink: "x" }) },
+    { tool: `${D}create_file`, input: { title: "chart.png", base64Content: REF, contentMimeType: "image/png", disableConversionToGoogleType: true }, response: textResponse({ id: UP }) },
+    { tool: `${D}share_file`, input: { fileId: UP, role: "reader", permissionId: "anyoneWithLink" }, response: textResponse({ shareableLink: "x" }) },
+  ]);
+  const run = startRun(s.env, T);
+  run.copyId = C;
+  const issues = await placeImages(run, validPlan(), DECK, DATA);
+  assert.equal(issues.length, 1);
+  assert.match(issues[0], new RegExp(`still in Drive.*${FIRST}`));
+});
