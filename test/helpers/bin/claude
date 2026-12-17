@@ -4,6 +4,8 @@
 # FAKE_CLAUDE_MODE: ok (default: prints the reply as structured_output) | exit | nonjson | null | is_error
 #   | bad_usage (ok, but with negative, fractional and non-number usage and cost fields)
 #   | fail_stream (exit 3 when called with --output-format stream-json, ok otherwise)
+# With --settings (connector mode) it plays script-<phase|n>.json through the guard hook (test/helpers/fake-connectors.ts,
+# run with $FAKE_NODE) and answers reply-<phase>.json when it exists.
 # The stream-json init line lists Google Drive and Slides as connected; FAKE_CLAUDE_CONNECTORS=missing: Slides needs auth.
 # With --output-format stream-json it prints a system line, then the result line (as the real CLI does).
 set -euo pipefail
@@ -13,6 +15,11 @@ printf '%s\n' "$@" > "$d/argv"; cat "$d/argv" > "$d/argv-$n"
 env > "$d/env"
 cat > "$d/stdin"; cat "$d/stdin" > "$d/stdin-$n"
 reply="$d/reply.json"; [ -f "$d/reply-$n.json" ] && reply="$d/reply-$n.json"
+settings=""; prev=""; for a in "$@"; do [ "$prev" = --settings ] && settings="$a"; prev="$a"; done
+if [ -n "$settings" ] && [ -n "${FAKE_NODE:-}" ]; then
+  "$FAKE_NODE" --no-warnings "${0%/*}/../fake-connectors.ts" "$d" "$n" "$settings" "$d/stdin-$n"
+  [[ $settings =~ guard-([a-z]+)-[0-9]+\.json ]] && [ -f "$d/reply-${BASH_REMATCH[1]}.json" ] && reply="$d/reply-${BASH_REMATCH[1]}.json"
+fi
 stream=0; for a in "$@"; do [ "$a" = stream-json ] && stream=1; done
 mode="${FAKE_CLAUDE_MODE:-ok}"
 if [ "$mode" = fail_stream ]; then [ "$stream" = 1 ] && { echo "image refused" >&2; exit 3; }; mode=ok; fi
