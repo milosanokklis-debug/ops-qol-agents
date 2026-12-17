@@ -151,3 +151,10 @@ test("AC-3.3 a denied call's input is in the audit log", () => {
   assert.equal(l.input.role, "writer");
   assert.equal(l.input.emailAddress, "x@example.com");
 });
+
+test("AC-3.1 Claude Code's StructuredOutput tool (the --json-schema answer) is allowed in every phase", () => {
+  const g = setup([`${S}read_presentation`]);
+  assert.equal(g.pre("StructuredOutput", { done: true }), false);
+  g.call("PostToolUse", "StructuredOutput", { done: true }, { ok: true });
+  assert.equal(g.pre("Bash", { command: "ls" }), true);
+});
