@@ -46,6 +46,8 @@ export function parseCsv(text: string): string[][] {
   return rows.filter((r) => r.some((f) => f.trim()));
 }
 
+const unmark = (s: string) => s.replace(/<<<|>>>/g, "");
+
 export function readDataFolder(dir: string): ProjectData {
   let names: string[];
   try {
@@ -56,13 +58,14 @@ export function readDataFolder(dir: string): ProjectData {
   names = [...names.filter((n) => n === "project.md"), ...names.filter((n) => n !== "project.md")];
   const texts: string[] = [];
   const out: ProjectData = { text: "", tables: [], images: [], skipped: [], warnings: [] };
-  for (const name of names) {
-    const path = join(dir, name);
+  for (const file of names) {
+    const path = join(dir, file);
     const st = lstatSync(path);
+    const name = unmark(file);
     const ext = extname(name).toLowerCase();
     if (!st.isFile()) out.skipped.push(name);
-    else if (ext === ".md" || ext === ".txt") texts.push(`## ${name}\n${readFileSync(path, "utf8").replace(/<<<|>>>/g, "").trim()}`);
-    else if (ext === ".csv") out.tables.push({ name, rows: parseCsv(readFileSync(path, "utf8")) });
+    else if (ext === ".md" || ext === ".txt") texts.push(`## ${name}\n${unmark(readFileSync(path, "utf8")).trim()}`);
+    else if (ext === ".csv") out.tables.push({ name, rows: parseCsv(unmark(readFileSync(path, "utf8"))) });
     else if (ext === ".png" || ext === ".jpg" || ext === ".jpeg") {
       if (st.size > MAX_IMAGE_BYTES) {
         out.skipped.push(name);

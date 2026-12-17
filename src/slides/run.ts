@@ -1,5 +1,5 @@
 // `slides make`: copy the template, plan, build, notes, images, review, and print the new deck's link last.
-// One run per deck, started by hand; its record and guard audit stay under the data dir's slides/<run id>/.
+// One run per deck, started by hand; its record and guard audit stay under the state dir's slides/<run id>/.
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Io } from "../common/io.ts";
