@@ -76,3 +76,15 @@ test("AC-6.3 thumbnail URLs off googleusercontent.com are never fetched", async 
   assert.deepEqual(fetched, []);
   assert.ok(open.some((o) => /thumbnail/.test(o)));
 });
+
+test("AC-6.2 a fix pass that is not applied leaves the plan's text as the deck has it", async () => {
+  const s = slidesSetup();
+  const plan = validPlan();
+  thumbs(s, plan.slides.length);
+  s.reply(2, { issues: [{ slide: 4, problem: "overflow", detail: "too long", title: "Shorter", bullets: ["Short one"] }] });
+  const run = startRun(s.env, T);
+  run.copyId = C;
+  const open = await reviewAndFix(run, plan, fakeFetch);
+  assert.ok(open.some((o) => /fix pass failed/.test(o)));
+  assert.deepEqual([plan.slides[3].title, plan.slides[3].bullets], [validPlan().slides[3].title, validPlan().slides[3].bullets]);
+});

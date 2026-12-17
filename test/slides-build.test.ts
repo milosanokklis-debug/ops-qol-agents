@@ -67,3 +67,12 @@ test("AC-5.4 a build run whose update was denied or never made fails", async () 
   s.script("build", [{ tool: `${S}update_presentation`, input: { presentationId: C, requests: [{ deleteObject: { objectId: "x" } }] }, response: {} }]);
   await assert.rejects(applyRequests(run, "build", buildRequests(validPlan(), DECK, DATA)), /not applied/);
 });
+
+test("AC-5.3 a built slide with notes but no notes placeholder in the read-back is reported, not dropped", async () => {
+  const { notesRequests } = await import("../src/slides/build.ts");
+  const plan = validPlan();
+  const built: Deck = { layouts: DECK.layouts, slides: plan.slides.map((_, i) => ({ objectId: `qol_s${String(i + 1).padStart(2, "0")}`, notesId: i === 2 ? undefined : `n${i}` })) };
+  const r = notesRequests(plan, built);
+  assert.deepEqual(r.missing, [3]);
+  assert.equal(r.requests.length, plan.slides.filter((s) => s.notes.trim()).length - 1);
+});
