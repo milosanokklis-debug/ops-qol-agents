@@ -16,7 +16,7 @@ env > "$d/env"
 cat > "$d/stdin"; cat "$d/stdin" > "$d/stdin-$n"
 reply="$d/reply.json"; [ -f "$d/reply-$n.json" ] && reply="$d/reply-$n.json"
 settings=""; prev=""; for a in "$@"; do [ "$prev" = --settings ] && settings="$a"; prev="$a"; done
-if [ -n "$settings" ] && [ -n "${FAKE_NODE:-}" ]; then
+if [ -n "$settings" ] && [ -n "${FAKE_NODE:-}" ] && [ "${FAKE_CLAUDE_CONNECTORS:-}" != missing ]; then
   "$FAKE_NODE" --no-warnings "${0%/*}/../fake-connectors.ts" "$d" "$n" "$settings" "$d/stdin-$n"
   [[ $settings =~ guard-([a-z]+)-[0-9]+\.json ]] && [ -f "$d/reply-${BASH_REMATCH[1]}.json" ] && reply="$d/reply-${BASH_REMATCH[1]}.json"
 fi
