@@ -130,6 +130,7 @@ before the rename keep their `ops-pc-agents:` names; new ones get `ops-qol-agent
 | `ops-pc speech engine <kokoro\|elevenlabs>` | The one setting that picks the engine (`~/.config/ops-qol-agents/speech.json`). |
 | `ops-pc speech setup-key` | Reads the ElevenLabs API key from stdin into the keychain. Never prints it. |
 | `ops-pc speech status` | Engine, whether the key is set, and the last call. |
+| `ops-pc slides make --template <link> --data <folder> [--title <name>] [--slides <n>] [--dry-run]` | Copies a Google Slides template into your Drive and builds a deck in the copy through the claude.ai connectors (see "Slides maker"). Prints the new deck's link last. |
 
 Local state lives outside the repo. The outbox, run history, cursors, known threads, estimate cache, Chrome profile and Canvas session are in `~/.local/share/ops-qol-agents/`. Settings are in `~/.config/ops-qol-agents/`. `OPS_PC_HOME` moves both, which the tests use.
 
@@ -176,6 +177,62 @@ Task titles and other hub text are shown by the code, cleaned to one line, never
 
 The scout's model has WebSearch and WebFetch and reads the criteria, so a hostile page could try to steer it into fetching a URL that carries them. Keep `criteria.md` free of personal data (no name, address, ID or grades beyond ranges). Its output is only links that become tasks: open them with the usual care.
 
+## Slides maker
+
+A one-time-use agent: run it once per deck, by hand. It ends when it prints the new deck's link.
+
+```
+ops-pc slides make --template https://docs.google.com/presentation/d/<id>/edit --data ~/decks/solar-car --title "Solar car"
+```
+
+It makes a copy of the template in your Drive (never editing the original). It builds the deck in the copy using only the template's own layouts, theme and placeholders. It checks every slide's thumbnail, fixes text that overflows and prints the link. The copy is named `--title`, else Drive's "Copy of <template name>". It lands next to the template, or in My Drive when you cannot write to the template's folder.
+
+Flags:
+- `--template` (required): the template's Google Slides link.
+- `--data` (required): the project data folder.
+- `--title`: the copy's name.
+- `--slides N`: exactly N slides (3 to 30). Without it, the model picks 8 to 15.
+- `--dry-run`: reads the template's layouts (read-only), plans the deck and prints the plan. It copies nothing and writes nothing.
+
+**Owner steps (once per PC):**
+1. Sign in to Claude Code on this PC with your claude.ai account: run `claude`, then `/login`. A `claude setup-token` token alone is not enough, because connectors do not load with it. The other feeds keep using the setup token.
+2. At https://claude.ai/customize/connectors, connect **Google Drive** and **Google Slides** with the Google account the decks belong to.
+
+If either step is missing, `slides make` exits 1 and names them.
+
+**The data folder:** `project.md` is the main brief. Add more `.md` or `.txt` notes, small `.csv` tables (at most 12 rows and 6 columns become a slide table) and `.png`/`.jpg` figures (at most 10 MB each). Only the folder's own files are read. Text is capped at 60,000 characters. Links in the notes stay text and are never opened. Other files are listed as not used.
+
+**Deck rules** (the planner is told them and a validator enforces them; a plan that breaks one gets one retry, then the run fails):
+- Only the copy's own layouts and placeholders: no free text boxes, fonts or colours.
+- One idea per slide.
+- A title slide first and a closing or summary slide last.
+- Titles of at most 10 words; at most 6 bullets of at most 15 words.
+- 60 to 150 words of speaker notes on every content slide.
+- The template's sample slides are deleted from the copy.
+
+After the build, up to two review rounds look at the slide thumbnails, with one fix pass between them. Problems still open after round 2, and images that could not be placed, are printed as open issues above the link.
+
+**How it reaches Google:** only through the claude.ai Google Drive and Google Slides connectors, in headless `claude -p` runs that use your claude.ai login. There is no Google client or token of its own. Each run may call only its phase's tools:
+- copy: `copy_file`, `get_file_metadata`
+- read: `read_presentation`, `read_slide_page`
+- build, notes and fix: `update_presentation`
+- images: `create_file`, `share_file`, `update_presentation`, `trash_file`
+- thumbnails: `read_slide_page_thumbnail`, `read_slide_page`
+
+Planning and reviewing are tool-less calls. Node writes every Slides request; the model only passes them on.
+
+**The guard** (`src/slides/guard.ts`, a PreToolUse and PostToolUse hook on every connector run) enforces this whatever the model or the project data say. It denies:
+- any tool outside the phase's list, and any argument outside the tool's list;
+- anything on the template except copying it;
+- any `update_presentation` that is not on the copy, or whose requests differ from what Node generated (SHA-256 of the canonical JSON);
+- any upload that is not one of the folder's images;
+- any share or trash of a file that this run did not upload;
+- any share other than anyone-with-link reader.
+
+Uploaded images are trashed again at the end, even when inserting them failed. Node reads ids and thumbnail URLs from the guard's record of what the connector returned, never from the model's answer. It downloads thumbnails only from `https://*.googleusercontent.com`.
+
+Each run's `run.json` is kept under `~/.local/share/ops-qol-agents/slides/<run id>/`: template id, copy id, slide count, open issues and outcome. The same folder holds the guard's audit log (`guard-audit.jsonl`, one line per decision) and the recorded tool results. Each `claude -p` call is reported to the hub as agent `qol:slides`. The tool argument names the guard relies on are in [docs/slides-connectors.md](docs/slides-connectors.md).
+
 ## Speech
 
 Kokoro: `POST <OPS_PC_KOKORO_URL>/v1/audio/speech {model: kokoro, input, voice: af_heart}`, the OpenAI-compatible route of Kokoro-FastAPI. ElevenLabs: `POST /v1/text-to-speech/<voice>` with the `xi-api-key` header from the keychain. Errors show only the HTTP status, never the key or the reply body.
@@ -208,7 +265,7 @@ The prompt goes on stdin, and the answer is the result's `structured_output`, ch
 
 The child's environment has every `ANTHROPIC_*` and `CLAUDE_CODE_USE_*` variable removed. The subscription token is looked up in this order and passed to the child only as `CLAUDE_CODE_OAUTH_TOKEN` (env, never argv): (1) the keychain (secret-tool service `claude-code`, account `oauth-token`; the lookup gives up after 5 s; `OPS_PC_KEYRING_TIMEOUT_MS` changes that), (2) the `CLAUDE_CODE_OAUTH_TOKEN` variable, (3) the file `${XDG_CONFIG_HOME:-~/.config}/ops/claude-token`, the raw token on one line, which ops-controller's setup.sh writes on a PC with no keyring. A token file readable by group or others is refused (`chmod 600` it). With none, the child uses the interactive Claude Code login. `ops-pc concierge status` prints a `claude token:` line saying which store it found, never the value. When a model call fails, the concierge answers 502 `model_failed` and logs `concierge: model failed: <reason>` to stderr (`journalctl --user -u ops-pc-concierge`).
 
-The child has no tools and no MCP servers, because the mail and page text it reads is untrusted. Validator messages are never passed on, since they can quote model output.
+The child has no tools and no MCP servers, because the mail and page text it reads is untrusted. Validator messages are never passed on, since they can quote model output. The one exception is the slides maker's connector mode (`connectors` in the call). The child then gets no setup token and uses the machine's claude.ai login, so the claude.ai connectors load. It runs without `--strict-mcp-config`, with `--tools ""`, exactly the listed connector tools in `--allowedTools`, the other claude.ai connector tools in `--disallowedTools`, and the slides guard as its PreToolUse and PostToolUse hook (see "Slides maker").
 
 How each feed uses the model:
 

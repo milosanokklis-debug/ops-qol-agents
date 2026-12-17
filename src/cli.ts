@@ -8,6 +8,7 @@ import { scholarshipsCommand } from "./scholarships/run.ts";
 import { conciergeCommand } from "./concierge/cli.ts";
 import { speechCommand } from "./speech/speech.ts";
 import { setupCommand } from "./setup/setup.ts";
+import { slidesCommand } from "./slides/cli.ts";
 import { migrateLegacy } from "./common/paths.ts";
 
 const USAGE = `usage: ops-pc <agent> <command>
@@ -18,7 +19,8 @@ const USAGE = `usage: ops-pc <agent> <command>
   scholarships run [--print] | status
   timers install [--print] | status
   concierge ask [--print] [--conversation <id>] <text> | serve | status | setup-token
-  speech say [--print] <text> | engine <kokoro|elevenlabs> | setup-key | status`;
+  speech say [--print] <text> | engine <kokoro|elevenlabs> | setup-key | status
+  slides make --template <Google Slides link> --data <folder> [--title <name>] [--slides <n>] [--dry-run]`;
 
 export async function main(argv: string[], io: Io = processIo()): Promise<number> {
   if (argv.length === 0 || argv[0] === "help" || argv[0] === "--help") {
@@ -36,6 +38,7 @@ export async function main(argv: string[], io: Io = processIo()): Promise<number
     if (agent === "timers") return await timersCommand(rest, io);
     if (agent === "concierge") return await conciergeCommand(rest, io);
     if (agent === "speech") return await speechCommand(rest, io);
+    if (agent === "slides") return await slidesCommand(rest, io);
   } catch (e) {
     io.err(`ops-pc ${agent}: ${(e as Error).message}`);
     return 1;
