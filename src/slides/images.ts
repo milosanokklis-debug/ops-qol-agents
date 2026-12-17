@@ -2,7 +2,7 @@
 // anyone-with-link reader so Slides can fetch them, placed with Node-generated createImage requests in the
 // placeholder's bounds, and trashed again in a final run that happens even when the insert fails.
 import { connectorRun, DRIVE, type Deck, type SlidesRun } from "./template.ts";
-import { readResults, responseObject } from "./guard.ts";
+import { createdIds, readResults, responseObject } from "./guard.ts";
 import { applyRequests, imageRole, placeholderFor, slideId, type Request } from "./build.ts";
 import type { Plan } from "./plan.ts";
 import type { ImageFile, ProjectData } from "./data.ts";
@@ -62,7 +62,7 @@ export async function placeImages(run: SlidesRun, plan: Plan, deck: Deck, data: 
       await applyRequests(run, "insert", requests).catch((e: Error) => issues.push(`images not inserted: ${placed.join(", ")} (${e.message})`));
     }
   } finally {
-    const trash = [...uploaded().values()];
+    const trash = [...new Set(createdIds(readResults(run.results).slice(before), "create_file"))];
     if (trash.length) {
       await connectorRun(
         run,

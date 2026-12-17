@@ -46,7 +46,7 @@ export function parseCsv(text: string): string[][] {
   return rows.filter((r) => r.some((f) => f.trim()));
 }
 
-const unmark = (s: string) => s.replace(/<<<|>>>/g, "");
+const unmark = (s: string) => s.replace(/<{3,}/g, "<<").replace(/>{3,}/g, ">>");
 
 export function readDataFolder(dir: string): ProjectData {
   let names: string[];
