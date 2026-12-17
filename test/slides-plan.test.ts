@@ -23,7 +23,7 @@ const DATA: ProjectData = {
 const NOTES = Array.from({ length: 80 }, (_, i) => `word${i}`).join(" ");
 
 export function validPlan(n = 8): Plan {
-  const content = Array.from({ length: n - 2 }, (_, i) => ({ kind: "content", layout: "L_BODY", title: `Point ${i + 1}`, subtitle: "", bullets: ["One short bullet", "Another one"], notes: NOTES, image: null, table: null }));
+  const content: Plan["slides"] = Array.from({ length: n - 2 }, (_, i) => ({ kind: "content", layout: "L_BODY", title: `Point ${i + 1}`, subtitle: "", bullets: ["One short bullet", "Another one"], notes: NOTES, image: null, table: null }));
   content[0] = { ...content[0], layout: "L_PIC", image: "chart.png", bullets: ["Caption here"] };
   content[1] = { ...content[1], bullets: [], table: "results.csv" };
   return {
@@ -66,10 +66,10 @@ test("AC-5.1 plans that break the deck rules are rejected", () => {
   for (const [name, change, slides] of bad) {
     const p = validPlan();
     change(p);
-    assert.throws(() => validatePlan(p, { ...ctx, slides }), undefined, name);
+    assert.throws(() => validatePlan(p, { ...ctx, slides }), Error, name);
   }
   const big = validPlan(16);
-  assert.throws(() => validatePlan(big, ctx), undefined, "over 15 slides");
+  assert.throws(() => validatePlan(big, ctx), Error, "over 15 slides");
 });
 
 test("AC-5.2 the plan call is a tool-less slides call; an invalid plan gets one retry", async () => {
