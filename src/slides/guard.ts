@@ -98,6 +98,8 @@ const ARGS: Record<string, string[]> = {
 
 /** null = allow; else the reason to deny. */
 export function decide(spec: GuardSpec, tool: string, input: unknown): string | null {
+  // Claude Code answers a --json-schema call through this built-in tool; it only returns the answer.
+  if (tool === "StructuredOutput") return null;
   if (!spec.allow.includes(tool)) return "tool not allowed in this phase";
   if (!input || typeof input !== "object" || Array.isArray(input)) return "input is not an object";
   const a = input as Record<string, unknown>;
