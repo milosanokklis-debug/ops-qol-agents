@@ -133,6 +133,12 @@ export function decide(spec: GuardSpec, tool: string, input: unknown): string | 
   }
 }
 
+const quote = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
+
+/** The hook command for runModel's connector mode. `|| exit 2`: a guard that cannot even start blocks the call too. */
+export const guardHook = (specFile: string) =>
+  `${quote(process.execPath)} --no-warnings ${quote(import.meta.filename)} ${quote(specFile)} || exit 2`;
+
 interface HookInput {
   hook_event_name?: unknown;
   tool_name?: unknown;
