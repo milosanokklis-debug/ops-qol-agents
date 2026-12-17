@@ -350,3 +350,13 @@ test("AC-2.2 without connectors argv and env are what they were before connector
   ]);
   assert.deepEqual(childEnvOf(dir), Object.fromEntries(Object.entries(parent).filter(([, v]) => v !== undefined)));
 });
+
+test("AC-2.1 connector mode: a child that dies before its init event is a plain ModelError, not missing connectors", async () => {
+  const { t, env } = setup();
+  const bin = join(t.root, "dead-claude");
+  writeFileSync(bin, "#!/usr/bin/env bash\ncat >/dev/null\nexit 1\n", { mode: 0o755 });
+  await assert.rejects(
+    runModel({ feed: "slides", prompt: PROMPT, schema: SCHEMA, validate, connectors: { allow: [READ], hook: HOOK } }, { ...env, OPS_PC_CLAUDE_BIN: bin }),
+    (e: unknown) => e instanceof ModelError && !(e instanceof model.ConnectorsMissingError) && /exit 1/.test((e as Error).message),
+  );
+});
