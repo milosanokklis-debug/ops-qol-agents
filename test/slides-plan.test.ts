@@ -5,7 +5,7 @@ import { slidesSetup, presentation } from "./helpers/slides.ts";
 import type { Deck } from "../src/slides/template.ts";
 import type { ProjectData } from "../src/slides/data.ts";
 
-const DECK: Deck = {
+export const DECK: Deck = {
   layouts: presentation().layouts.map((l) => ({
     objectId: l.objectId,
     name: l.layoutProperties.displayName,
