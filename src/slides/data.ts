@@ -46,7 +46,8 @@ export function parseCsv(text: string): string[][] {
   return rows.filter((r) => r.some((f) => f.trim()));
 }
 
-const unmark = (s: string) => s.replace(/<{3,}/g, "<<").replace(/>{3,}/g, ">>");
+/** Shrinks every run of three or more `<` or `>` to two, so untrusted text can never hold a data-block marker. */
+export const unmark = (s: string) => s.replace(/<{3,}/g, "<<").replace(/>{3,}/g, ">>");
 
 export function readDataFolder(dir: string): ProjectData {
   let names: string[];
@@ -65,7 +66,7 @@ export function readDataFolder(dir: string): ProjectData {
     const ext = extname(name).toLowerCase();
     if (!st.isFile()) out.skipped.push(name);
     else if (ext === ".md" || ext === ".txt") texts.push(`## ${name}\n${unmark(readFileSync(path, "utf8")).trim()}`);
-    else if (ext === ".csv") out.tables.push({ name, rows: parseCsv(unmark(readFileSync(path, "utf8"))) });
+    else if (ext === ".csv") out.tables.push({ name, rows: parseCsv(readFileSync(path, "utf8")).map((r) => r.map(unmark)) });
     else if (ext === ".png" || ext === ".jpg" || ext === ".jpeg") {
       if (st.size > MAX_IMAGE_BYTES) {
         out.skipped.push(name);
