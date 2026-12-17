@@ -128,7 +128,7 @@ function prompt(ctx: PlanContext): string {
 
 /** Plans the deck: one retry when the plan breaks a rule, then the run fails. */
 export async function planDeck(ctx: PlanContext & { env: Env }): Promise<Plan> {
-  const call = { feed: "slides" as const, prompt: prompt(ctx), schema: SCHEMA, validate: (o: unknown) => validatePlan(o, ctx), timeoutMs: 600_000 };
+  const call = { feed: "slides" as const, prompt: prompt(ctx), schema: SCHEMA, validate: (o: unknown) => validatePlan(o, ctx), model: "opus", timeoutMs: 600_000 };
   try {
     return await runModel(call, ctx.env);
   } catch (e) {

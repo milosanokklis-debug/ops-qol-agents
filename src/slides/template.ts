@@ -99,15 +99,16 @@ const FIELDS = [
   "slides(objectId,slideProperties.notesPage.notesProperties)",
 ];
 
-/** Reads the copy (or, for a dry run, the template) and returns its layouts and slides. */
-export async function readCopy(run: SlidesRun, opts: { template?: boolean } = {}): Promise<Deck> {
+/** Reads the copy (or, for a dry run, the template) and returns its layouts and slides. `after`: the read-back after
+ *  the build, for the new slides' notes ids. */
+export async function readCopy(run: SlidesRun, opts: { template?: boolean; after?: boolean } = {}): Promise<Deck> {
   const presentationId = opts.template ? run.templateId : run.copyId;
   if (!presentationId) throw new Error("no copy to read");
   const allow = opts.template ? [`${SLIDES}read_presentation`] : [`${SLIDES}read_presentation`, `${SLIDES}read_slide_page`];
   const count = readResults(run.results).length;
   await connectorRun(
     run,
-    opts.template ? "dryread" : "read",
+    opts.template ? "dryread" : opts.after ? "readback" : "read",
     allow,
     `Call ${SLIDES}read_presentation with this input: ${JSON.stringify({ presentationId, fields: FIELDS })}. ` +
       `If it fails because of the fields, call it once more with only {"presentationId": ${JSON.stringify(presentationId)}}. ` +
