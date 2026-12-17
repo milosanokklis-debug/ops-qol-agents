@@ -58,13 +58,18 @@ export function buildRequests(plan: Plan, deck: Deck, data: ProjectData): Reques
   return out;
 }
 
-/** Speaker notes for the built slides, into each slide's notes placeholder (read back after the build). */
-export function notesRequests(plan: Plan, built: Deck): Request[] {
+/** Speaker notes for the built slides, into each slide's notes placeholder (read back after the build); `missing`
+ *  lists the 1-based slides with notes whose notes placeholder the read-back did not show. */
+export function notesRequests(plan: Plan, built: Deck): { requests: Request[]; missing: number[] } {
   const notes = new Map(built.slides.map((s) => [s.objectId, s.notesId]));
-  return plan.slides.flatMap((s, i) => {
+  const out = { requests: [] as Request[], missing: [] as number[] };
+  plan.slides.forEach((s, i) => {
     const id = notes.get(slideId(i));
-    return s.notes.trim() && id ? [{ insertText: { objectId: id, insertionIndex: 0, text: s.notes.trim() } }] : [];
+    if (!s.notes.trim()) return;
+    if (id) out.requests.push({ insertText: { objectId: id, insertionIndex: 0, text: s.notes.trim() } });
+    else out.missing.push(i + 1);
   });
+  return out;
 }
 
 /** One guarded run that passes exactly `requests` to update_presentation on the copy; throws unless it was applied. */

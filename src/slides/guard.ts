@@ -104,8 +104,8 @@ export function decide(spec: GuardSpec, tool: string, input: unknown): string | 
   if (!input || typeof input !== "object" || Array.isArray(input)) return "input is not an object";
   const a = input as Record<string, unknown>;
   const name = short(tool);
-  const extra = Object.keys(a).filter((k) => !ARGS[name]?.includes(k));
   if (!ARGS[name]) return "tool has no guard rule";
+  const extra = Object.keys(a).filter((k) => !ARGS[name].includes(k));
   if (extra.length) return `unexpected arguments: ${extra.join(", ")}`;
   const copy = spec.copyId && spec.copyId !== spec.templateId ? spec.copyId : null;
   const uploads = () => createdIds(readResults(spec.results), "create_file");
@@ -130,8 +130,10 @@ export function decide(spec: GuardSpec, tool: string, input: unknown): string | 
     case "share_file":
       if (!str(a.fileId) || !uploads().includes(a.fileId)) return "file not uploaded in this run";
       return a.role === "reader" && a.permissionId === "anyoneWithLink" ? null : "share is not anyone-with-link reader";
-    default:
+    case "trash_file":
       return str(a.fileId) && uploads().includes(a.fileId) ? null : "file not uploaded in this run";
+    default:
+      return "tool has no guard rule";
   }
 }
 

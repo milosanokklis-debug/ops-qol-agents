@@ -4,7 +4,7 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Io } from "../common/io.ts";
 import { copyTemplate, readCopy, startRun, templateIdFrom, type SlidesRun } from "./template.ts";
-import { readDataFolder } from "./data.ts";
+import { readDataFolder, type ProjectData } from "./data.ts";
 import { planDeck, type Plan } from "./plan.ts";
 import { applyRequests, buildRequests, notesRequests } from "./build.ts";
 import { placeImages } from "./images.ts";
@@ -63,7 +63,7 @@ export async function makeDeck(o: MakeOptions, io: Io): Promise<number> {
   }
 }
 
-async function build(run: SlidesRun, o: MakeOptions, data: ReturnType<typeof readDataFolder>, io: Io, record: Record<string, unknown>): Promise<string[]> {
+async function build(run: SlidesRun, o: MakeOptions, data: ProjectData, io: Io, record: Record<string, unknown>): Promise<string[]> {
   await copyTemplate(run, o.title);
   io.err(`slides: copied the template to ${deckLink(run.copyId!)}`);
   const deck = await readCopy(run);
@@ -72,9 +72,10 @@ async function build(run: SlidesRun, o: MakeOptions, data: ReturnType<typeof rea
   io.err(`slides: planned ${plan.slides.length} slides`);
   await applyRequests(run, "build", buildRequests(plan, deck, data));
   const notes = notesRequests(plan, await readCopy(run, { after: true }));
-  if (notes.length) await applyRequests(run, "notes", notes);
+  if (notes.requests.length) await applyRequests(run, "notes", notes.requests);
   io.err("slides: built the slides and speaker notes");
-  const issues = await placeImages(run, plan, deck, data);
+  const issues = notes.missing.length ? [`no speaker notes on slide ${notes.missing.join(", ")}: the read-back showed no notes placeholder`] : [];
+  issues.push(...(await placeImages(run, plan, deck, data)));
   issues.push(...(await reviewAndFix(run, plan, io.fetch)));
   return issues;
 }

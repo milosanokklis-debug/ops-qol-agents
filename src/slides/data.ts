@@ -1,7 +1,7 @@
 // The project data folder: project.md (the main brief), more .md/.txt notes, small .csv tables and PNG/JPG figures.
 // Only the folder's own files are read; links in the notes stay text and are never opened.
 import { createHash } from "node:crypto";
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { lstatSync, readdirSync, readFileSync } from "node:fs";
 import { extname, join } from "node:path";
 
 export const MAX_TEXT = 60_000;
@@ -58,10 +58,10 @@ export function readDataFolder(dir: string): ProjectData {
   const out: ProjectData = { text: "", tables: [], images: [], skipped: [], warnings: [] };
   for (const name of names) {
     const path = join(dir, name);
-    const st = statSync(path);
+    const st = lstatSync(path);
     const ext = extname(name).toLowerCase();
     if (!st.isFile()) out.skipped.push(name);
-    else if (ext === ".md" || ext === ".txt") texts.push(`## ${name}\n${readFileSync(path, "utf8").trim()}`);
+    else if (ext === ".md" || ext === ".txt") texts.push(`## ${name}\n${readFileSync(path, "utf8").replace(/<<<|>>>/g, "").trim()}`);
     else if (ext === ".csv") out.tables.push({ name, rows: parseCsv(readFileSync(path, "utf8")) });
     else if (ext === ".png" || ext === ".jpg" || ext === ".jpeg") {
       if (st.size > MAX_IMAGE_BYTES) {

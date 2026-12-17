@@ -119,10 +119,19 @@ function fixRequests(plan: Plan, issues: Issue[]): Request[] {
     const id = slideId(i.slide - 1);
     const out: Request[] = [];
     const replace = (objectId: string, text: string) => out.push({ deleteText: { objectId, textRange: { type: "ALL" } } }, { insertText: { objectId, insertionIndex: 0, text } });
-    if (i.title) replace(`${id}_title`, i.title), (s.title = i.title);
-    if (i.bullets && s.bullets.length) replace(`${id}_body`, i.bullets.join("\n")), (s.bullets = i.bullets);
+    if (i.title) replace(`${id}_title`, i.title);
+    if (i.bullets && s.bullets.length) replace(`${id}_body`, i.bullets.join("\n"));
     return out;
   });
+}
+
+/** After a fix pass is applied: the plan holds the text the deck now has. */
+function applyToPlan(plan: Plan, issues: Issue[]) {
+  for (const i of issues) {
+    const s = plan.slides[i.slide - 1];
+    if (i.title) s.title = i.title;
+    if (i.bullets && s.bullets.length) s.bullets = i.bullets;
+  }
 }
 
 /** Up to two review rounds with a fix pass between; returns the problems still open. Never throws. */
@@ -148,6 +157,7 @@ export async function reviewAndFix(run: SlidesRun, plan: Plan, f: typeof fetch =
     if (!issues.length || round === ROUNDS || !fixes.length) return open;
     try {
       await applyRequests(run, "fix", fixes);
+      applyToPlan(plan, issues);
     } catch (e) {
       return [...open, `the fix pass failed: ${(e as Error).message}`];
     }
