@@ -40,7 +40,7 @@ function disallowed(allow: string[]): string[] {
 /** "mcp__claude_ai_Google_Drive__copy_file" -> "claude.ai Google Drive", the name in the init event's mcp_servers. */
 const serverName = (tool: string) => "claude.ai " + tool.slice("mcp__claude_ai_".length).split("__")[0].replace(/_/g, " ");
 
-/** The servers among `needed` that the stream-json init event does not list as connected. */
+/** The servers among `needed` that the stream-json init event does not list as connected (none without an init event). */
 function notConnected(stdout: string, needed: string[]): string[] {
   const init = stdout.split("\n").map((l) => {
     try {
@@ -49,7 +49,8 @@ function notConnected(stdout: string, needed: string[]): string[] {
       return null;
     }
   }).find((o) => o?.type === "system" && o.subtype === "init");
-  const servers = Array.isArray(init?.mcp_servers) ? (init.mcp_servers as { name?: unknown; status?: unknown }[]) : [];
+  if (!init) return [];
+  const servers = Array.isArray(init.mcp_servers) ? (init.mcp_servers as { name?: unknown; status?: unknown }[]) : [];
   return needed.filter((n) => !servers.some((s) => s.name === n && s.status === "connected"));
 }
 
