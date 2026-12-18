@@ -26,6 +26,7 @@ const REPLY_WINDOW_MS = 30 * 86_400_000;
 /** Mail text printed to a terminal: no control characters (escape sequences). */
 const printable = (s: string) => s.replace(/[\u0000-\u001f\u007f-\u009f]+/g, " ");
 
+const mailboxFeed = (m: Mailbox) => `email.${m.label.toLowerCase()}` as const;
 const cursorKey = (label: string) => `cursor:${label}`;
 /** One calendar proposal per invite thread, ever: the send key is never queued twice. */
 const proposalKey = (label: string, thread: string) => `proposal:${label}:${thread}`;
@@ -146,6 +147,7 @@ export async function emailRun(args: string[], io: Io): Promise<number> {
         if (!print) {
           store.recordRun({ agent: AGENT, scope: m.label, started_at: started.toISOString(), finished_at: new Date().toISOString(), seen: 0, delivered: 0, error });
           reportFailure(store, m.label, error, classifyError(e));
+          await sendFeedHealth(store, mailboxFeed(m), io.env, { error });
         }
         continue;
       }
@@ -192,6 +194,7 @@ export async function emailRun(args: string[], io: Io): Promise<number> {
       } else {
         reportRecovered(store, m.label);
       }
+      await sendFeedHealth(store, mailboxFeed(m), io.env, { error, items: r.seen });
     }
     if (!print && store.pending(AGENT).length > 0) await deliver(store, AGENT, io.env).catch(() => null);
     const failed = failedLabels.length > 0 ? `${failedLabels.length} of ${mailboxes.length} mailboxes failed: ${failedLabels.join(", ")}` : null;
