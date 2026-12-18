@@ -107,3 +107,51 @@ test("health (f): --print queues no health task and writes no incident", async (
   assert.equal(incident(c, "school"), null);
   assert.equal(db(c, (s) => s.pending("email").length), 0);
 });
+
+test("step 4 (a): a revoked mailbox does not stop a healthy one; the healthy one's old incident closes", async () => {
+  const c = await setup();
+  c.g.gmailRefusal = { mailbox: "personal", status: 401, body: {} };
+  await run(c.env, "run");
+  const old = healthTasks(c).find((t) => t.meta.mailbox === "personal")!;
+  assert.equal(old.status, "open");
+  c.g.gmailRefusal = undefined;
+  c.g.revoked.add("1//RT-school");
+  const schoolCursor = db(c, (s) => s.getState("email", "cursor:school"));
+  const personalCursor = db(c, (s) => s.getState("email", "cursor:personal"));
+  assert.equal(personalCursor, null);
+  const r = await run(c.env, "run");
+  assert.equal(r.rc, 0, r.err);
+  assert.ok(c.hub.tasks.has("gmail|t-p1"), "personal delivered");
+  assert.ok(Number(db(c, (s) => s.getState("email", "cursor:personal"))) > 0, "personal cursor advanced");
+  assert.equal(db(c, (s) => s.getState("email", "cursor:school")), schoolCursor, "school cursor kept");
+  assert.equal(c.hub.tasks.get(`gmail|${old.source_id}`)?.status, "done");
+  const open = healthTasks(c).filter((t) => t.status === "open");
+  assert.deepEqual(open.map((t) => t.meta.mailbox), ["school"]);
+});
+
+test("step 4 (b): each mailbox refreshes its token once and Gmail sees the refreshed token", async () => {
+  const c = await setup();
+  const r = await run(c.env, "run");
+  assert.equal(r.rc, 0, r.err);
+  const refreshes = c.g.tokenRequests.filter((p) => p.get("grant_type") === "refresh_token").map((p) => p.get("refresh_token"));
+  assert.deepEqual(refreshes, ["1//RT-school", "1//RT-personal"]);
+  assert.ok(c.g.gmailRequests.length > 0);
+  // The fake names the mailbox only for a refreshed access token (ya29.AT-<mailbox>).
+  for (const q of c.g.gmailRequests) assert.ok(q.mailbox === "school" || q.mailbox === "personal", JSON.stringify(q));
+});
+
+test("step 4 (c): a failed delivery fails that mailbox with class unknown; the next mailbox still runs", async () => {
+  const c = await setup();
+  let fail = 1;
+  c.hub.respond = () => (fail-- > 0 ? 500 : null);
+  const r = await run(c.env, "run");
+  assert.equal(r.rc, 0, r.err);
+  assert.match(r.err, /1 of 2 mailboxes failed: school/);
+  const h = healthTasks(c);
+  assert.equal(h.length, 1);
+  assert.equal(h[0].meta.mailbox, "school");
+  assert.equal(h[0].meta.error_class, "unknown");
+  assert.equal(h[0].meta.next_step, "run: ops-pc email status and read the error");
+  assert.ok(c.hub.tasks.has("gmail|t-p1"), "personal delivered");
+  assertNoLeaks(c);
+});
