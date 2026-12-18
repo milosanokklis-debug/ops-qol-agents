@@ -175,3 +175,15 @@ test("step 5: re-runs, a retried transient failure and a failed run make no dupl
   assert.equal(h.length, 1, "one feed-health task for the one incident");
   assert.equal(h[0].status, "done");
 });
+
+test("a damaged incident row does not stop the run: the mailbox opens a fresh incident, the others are delivered", async () => {
+  const c = await setup();
+  db(c, (s) => s.setState("email", "health:incident:school", "{not json"));
+  c.g.revoked.add("1//RT-school");
+  const r = await run(c.env, "run");
+  assert.equal(r.rc, 0, r.err);
+  assert.ok(c.hub.tasks.has("gmail|t-p1"));
+  const h = healthTasks(c);
+  assert.equal(h.length, 1);
+  assert.equal(h[0].meta.runs_failed, 1);
+});
