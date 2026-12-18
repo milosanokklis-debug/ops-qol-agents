@@ -1,4 +1,5 @@
 // `canvas run [--print]` and `canvas status`: read Canvas, map to Tasks, estimate, queue and deliver.
+import { existsSync, readFileSync } from "node:fs";
 import type { TaskInput } from "@ops-hub/client";
 import type { Io } from "../common/io.ts";
 import { paths, type Env } from "../common/paths.ts";
@@ -6,7 +7,6 @@ import { openStore, type Store } from "../common/store.ts";
 import { sendFeedHealth } from "../common/report.ts";
 import { deliver } from "../common/deliver.ts";
 import { runModel, ModelError } from "../common/model.ts";
-import { existsSync, readFileSync } from "node:fs";
 import { openReader, type CollectedJson } from "./browser.ts";
 import { checkCounts, mapCourse, parseCourses } from "./parse.ts";
 import { SignInError } from "./signin.ts";
