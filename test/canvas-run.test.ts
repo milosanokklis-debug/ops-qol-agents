@@ -2,6 +2,7 @@ import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { main } from "../src/cli.ts";
 import { loadPrivateKey, publicKeyOf, setDevice } from "../src/common/device.ts";
 import { openStore } from "../src/common/store.ts";
@@ -233,4 +234,31 @@ test("done-when: a hub that answers 500 to reports leaves the canvas run's exit 
   assert.equal(b.hub.reports.length, 2);
   await a.hub.close();
   await b.hub.close();
+});
+
+test("step 5: an assignment listed by two courses (cross-listed) is one task; two runs with a transient retry never duplicate it", async () => {
+  const c = await setup();
+  const env = { ...c.env, OPS_PC_CANVAS_RETRY_BASE_MS: "0" };
+  const saved = { cards: fc.data.cards, groups: fc.data.groups, submissions: fc.data.submissions };
+  fc.data.cards = [{ id: "101", shortName: "Course A" }, { id: "102", shortName: "Course A (section 2)" }];
+  fc.data.groups = { ...saved.groups, "102": [{ id: 2, name: "Homework", assignments: [{ ...A(2001, "Worksheet 1", "2026-10-31T23:59:00-04:00"), course_id: 102 }] }] };
+  fc.data.submissions = { ...saved.submissions, "102": saved.submissions!["101"] };
+  try {
+    for (let i = 0; i < 2; i++) {
+      fc.failNext = 1;
+      const r = await run(env, "run");
+      assert.equal(r.rc, 0, r.err);
+      assert.match(r.out, /tasks 1,/);
+    }
+  } finally {
+    fc.failNext = 0;
+    Object.assign(fc.data, saved);
+  }
+  assert.deepEqual([...c.hub.tasks.keys()].filter((k) => !k.startsWith("canvas|feed-health:")), ["canvas|101:2001"]);
+  const db = new DatabaseSync(join(c.t.env.OPS_PC_HOME!, "state", "state.db"));
+  const rows = db.prepare("SELECT source_id FROM outbox WHERE source = 'canvas' AND source_id NOT LIKE 'feed-health:%'").all();
+  db.close();
+  assert.deepEqual(rows.map((r) => r.source_id), ["101:2001"], "one outbox row per assignment");
+  assert.match((await run(c.env, "status")).out, /seen 1 /);
+  await c.hub.close();
 });
