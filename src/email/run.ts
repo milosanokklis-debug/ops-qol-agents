@@ -193,7 +193,6 @@ export async function emailRun(args: string[], io: Io): Promise<number> {
         reportRecovered(store, m.label);
       }
     }
-    // Health tasks queued after the last delivery go out now; a failure here leaves them for the next run.
     if (!print && store.pending(AGENT).length > 0) await deliver(store, AGENT, io.env).catch(() => null);
     const failed = failedLabels.length > 0 ? `${failedLabels.length} of ${mailboxes.length} mailboxes failed: ${failedLabels.join(", ")}` : null;
     if (failed) io.err(`email: ${failed}`);
