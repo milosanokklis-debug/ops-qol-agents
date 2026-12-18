@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { SENTINELS } from "./helpers/fake-google.ts";
-import { setup, run, db, healthCalls, healthTasks, LEAKS, type Ctx } from "./helpers/email.ts";
+import { setup, run, db, healthCalls, healthTasks, proposals, LEAKS, type Ctx } from "./helpers/email.ts";
 
 const incident = (c: Ctx, label: string) => db(c, (s) => s.getState("email", `health:incident:${label}`));
 
@@ -154,4 +154,24 @@ test("step 4 (c): a failed delivery fails that mailbox with class unknown; the n
   assert.equal(h[0].meta.next_step, "run: ops-pc email status and read the error");
   assert.ok(c.hub.tasks.has("gmail|t-p1"), "personal delivered");
   assertNoLeaks(c);
+});
+
+test("step 5: re-runs, a retried transient failure and a failed run make no duplicate tasks or proposals", async () => {
+  const c = await setup();
+  assert.equal((await run(c.env, "run")).rc, 0);
+  assert.equal((await run(c.env, "run")).rc, 0);
+  c.g.gmailFlaky = { mailbox: "school", failures: 2, status: 503 };
+  db(c, (s) => s.setState("email", "cursor:school", null));
+  assert.equal((await run(c.env, "run")).rc, 0, "retried and read the threads again from the lookback");
+  c.g.gmailRefusal = { mailbox: "school", status: 503, body: {} };
+  await run(c.env, "run");
+  c.g.gmailRefusal = undefined;
+  assert.equal((await run(c.env, "run")).rc, 0);
+
+  const threadUpserts = c.hub.calls.filter((t) => !t.meta.feed_health).map((t) => t.source_id).sort();
+  assert.deepEqual(threadUpserts, ["t-inv", "t-msg", "t-p1"], "one upsert per thread");
+  assert.equal(proposals(c).length, 1, "one proposal for the invite");
+  const h = healthTasks(c);
+  assert.equal(h.length, 1, "one feed-health task for the one incident");
+  assert.equal(h[0].status, "done");
 });
