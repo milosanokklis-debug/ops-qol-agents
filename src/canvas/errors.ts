@@ -14,9 +14,10 @@ export interface Classified {
   nextStep: string;
 }
 
+const LOGIN = "Run `ops-pc canvas login` on the PC and sign in";
 const NEXT_STEP: Record<ErrorClass, string> = {
-  signed_out: "Run `ops-pc canvas login` on the PC and sign in",
-  auth_expired: "Run `ops-pc canvas login` on the PC and sign in",
+  signed_out: LOGIN,
+  auth_expired: LOGIN,
   transient: "Nothing if the next run succeeds; else check the PC's network and Canvas status",
   parse: "Canvas changed its pages: start a job to update src/canvas/parse.ts",
   unknown: "Run `ops-pc canvas run` on the PC and read the error",

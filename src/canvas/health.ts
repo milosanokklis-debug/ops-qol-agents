@@ -21,7 +21,7 @@ interface Incident {
 function readIncident(store: Store): Incident | null {
   const raw = store.getState(AGENT, INCIDENT);
   try {
-    return raw ? (JSON.parse(raw) as Incident) : null;
+    return raw ? ({ error_class: "unknown", next_step: "", ...JSON.parse(raw) } as Incident) : null;
   } catch {
     return null;
   }

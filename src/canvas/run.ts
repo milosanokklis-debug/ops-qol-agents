@@ -17,6 +17,7 @@ import { classify, TransientError } from "./errors.ts";
 import { withRetry } from "./retry.ts";
 
 const AGENT = "canvas";
+const DEFAULT_RETRY_BASE_MS = 2000;
 
 export interface ReadResult {
   tasks: TaskInput[];
@@ -141,12 +142,12 @@ export async function canvasRun(args: string[], io: Io): Promise<number> {
   const started = new Date().toISOString();
   const store = print ? null : openStore(paths(io.env).dbFile);
   const hadSession = hadSavedSession(canvasSettings(io.env).sessionFile);
-  const base = Number(io.env.OPS_PC_CANVAS_RETRY_BASE_MS ?? 2000);
+  const base = Number(io.env.OPS_PC_CANVAS_RETRY_BASE_MS || DEFAULT_RETRY_BASE_MS);
   try {
     let read: ReadResult;
     try {
       // At most 3 reads per run, each with a fresh reader; a failed attempt's results are dropped.
-      read = await withRetry(() => readCanvas(io.env), { attempts: 3, baseMs: Number.isFinite(base) && base >= 0 ? base : 2000 });
+      read = await withRetry(() => readCanvas(io.env), { attempts: 3, baseMs: Number.isFinite(base) && base >= 0 ? base : DEFAULT_RETRY_BASE_MS });
     } catch (e) {
       const f = classify(e, { hadSession });
       if (f.cls === "signed_out" || f.cls === "auth_expired") {
