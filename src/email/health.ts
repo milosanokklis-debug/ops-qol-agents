@@ -19,7 +19,11 @@ interface Incident {
 
 function readIncident(store: Store, label: string): Incident | null {
   const raw = store.getState(AGENT, incidentKey(label));
-  return raw ? (JSON.parse(raw) as Incident) : null;
+  try {
+    return raw ? (JSON.parse(raw) as Incident) : null;
+  } catch {
+    return null;
+  }
 }
 
 function task(i: Incident, status: "open" | "done"): TaskInput {
