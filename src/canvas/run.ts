@@ -173,6 +173,8 @@ export async function canvasRun(args: string[], io: Io): Promise<number> {
       if (f.cls === "unknown") throw e;
       return 1;
     }
+    // A cross-listed assignment shows up under each course: one task per source_id, the last one wins.
+    read.tasks = [...new Map(read.tasks.map((t) => [t.source_id, t])).values()];
     const counts = `courses ${read.courses}, assignments ${read.assignments}, tasks ${read.tasks.length}, unparsed ${read.unparsed}`;
     if (print) {
       // Estimates need the cache, which lives in the store: --print writes nothing, so it shows none.
