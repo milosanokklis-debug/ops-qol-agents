@@ -1,7 +1,7 @@
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import type { TaskInput } from "@ops-hub/client";
 import { openStore } from "../src/common/store.ts";
 import { main } from "../src/cli.ts";
@@ -9,6 +9,7 @@ import { loadPrivateKey, publicKeyOf, setDevice } from "../src/common/device.ts"
 import { startFakeCanvas } from "./helpers/fake-canvas.ts";
 import { startFakeHub, type FakeHub } from "./helpers/fake-hub.ts";
 import { readerChannel } from "./helpers/browser.ts";
+import { canvasSettings } from "../src/canvas/settings.ts";
 import { testEnv, captureIo } from "./helpers/env.ts";
 
 // Made-up course data.
@@ -25,6 +26,8 @@ after(() => Promise.allSettled(hubs.map((h) => h.close())));
 
 async function setup() {
   fc.mode = "signed-in";
+  fc.failNext = 0;
+  fc.failStatus = 503;
   fc.data.cards = [{ id: "101", shortName: "Course A" }];
   const t = testEnv();
   await main(["device", "init"], captureIo(t.env));
@@ -34,7 +37,7 @@ async function setup() {
   const claudeDir = join(t.root, "claude");
   mkdirSync(claudeDir);
   writeFileSync(join(claudeDir, "reply.json"), JSON.stringify({ estimates: [] }));
-  const env = { ...t.env, OPS_PC_CANVAS_URL: fc.url, OPS_PC_BROWSER_CHANNEL: readerChannel(), OPS_PC_CANVAS_PROFILE: join(t.root, "profile"), OPS_PC_TZ: "America/New_York", FAKE_CLAUDE_DIR: claudeDir };
+  const env = { ...t.env, OPS_PC_CANVAS_URL: fc.url, OPS_PC_BROWSER_CHANNEL: readerChannel(), OPS_PC_CANVAS_PROFILE: join(t.root, "profile"), OPS_PC_TZ: "America/New_York", FAKE_CLAUDE_DIR: claudeDir, OPS_PC_CANVAS_RETRY_BASE_MS: "0" };
   return { hub, env };
 }
 const canvasRun = async (env: Record<string, string | undefined>) => {
@@ -103,4 +106,52 @@ test("AC-3.5 a run with zero courses reports feed health like a failure", async 
   assert.equal(h.length, 1);
   assert.match(String(h[0].meta.error), /no courses/);
   fc.data.cards = [{ id: "101", shortName: "Course A" }];
+});
+
+const homework = (hub: FakeHub) => hub.calls.filter((c) => !c.source_id.startsWith("feed-health:"));
+const saveSession = (env: Record<string, string | undefined>) => {
+  const f = canvasSettings(env).sessionFile;
+  mkdirSync(dirname(f), { recursive: true });
+  writeFileSync(f, JSON.stringify([{ name: "_normandy_session", value: "old", domain: "127.0.0.1", path: "/", expires: -1, httpOnly: true, secure: false, sameSite: "Lax" }]));
+};
+
+async function expectSignIn(hub: FakeHub, env: Record<string, string | undefined>, cls: string) {
+  const r1 = await canvasRun(env);
+  assert.equal(r1.rc, 0, r1.err);
+  const h = health(hub);
+  assert.equal(h.length, 1);
+  assert.equal(h[0].status, "open");
+  assert.equal(h[0].important, true);
+  assert.equal(h[0].meta.error_class, cls);
+  assert.equal(h[0].meta.next_step, "Run `ops-pc canvas login` on the PC and sign in");
+  assert.equal(homework(hub).length, 0, "no homework task delivered");
+  const calls = hub.calls.length;
+  const r2 = await canvasRun(env);
+  assert.equal(r2.rc, 0, r2.err);
+  assert.equal(hub.calls.length, calls, "a repeat run sends no new hub call");
+}
+
+test("step 3: a sign-in page with no saved session is signed_out", async () => {
+  const { hub, env } = await setup();
+  fc.mode = "login";
+  await expectSignIn(hub, env, "signed_out");
+});
+
+test("step 3: a sign-in page after a saved session is auth_expired", async () => {
+  const { hub, env } = await setup();
+  saveSession(env);
+  fc.mode = "login";
+  await expectSignIn(hub, env, "auth_expired");
+  assert.match(String(health(hub)[0].meta.error), /expired/);
+});
+
+test("step 3: an API 401 after a saved session is auth_expired, not retried", async () => {
+  const { hub, env } = await setup();
+  saveSession(env);
+  fc.failStatus = 401;
+  fc.failNext = 99;
+  await expectSignIn(hub, env, "auth_expired");
+  assert.equal(fc.failNext, 97, "one dashboard load per run: a sign-in error is not retried");
+  fc.failNext = 0;
+  fc.failStatus = 503;
 });

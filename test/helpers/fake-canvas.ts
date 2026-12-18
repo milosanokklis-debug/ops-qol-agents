@@ -20,8 +20,10 @@ export interface FakeCanvas {
   mode: "signed-in" | "login" | "off-host";
   /** How "/" loads its courses: GET dashboard_cards (default) or a GraphQL GetUserCourseStatistics query. */
   dashboard: "cards" | "graphql";
-  /** This many dashboard loads fail: dashboard_cards answers 503, the GraphQL dashboard answers 200 with errors. */
+  /** This many dashboard loads fail: dashboard_cards answers failStatus, the GraphQL dashboard answers 200 with errors. */
   failNext: number;
+  /** Status of a failing dashboard_cards load (default 503). */
+  failStatus: number;
   /** Cookie headers seen on GET /whoami. */
   cookies: string[];
   /** GraphQL requests that reached the server: "[other-origin ]METHOD /path[?query] <operationNames|unparseable>". */
@@ -71,7 +73,7 @@ const page = (script: string) =>
   `<!doctype html><html><head><title>Fake Canvas</title></head><body><div id=app>loading</div><script>${script}</script></body></html>`;
 
 export async function startFakeCanvas(data: FakeCanvasData = { cards: [], groups: {} }): Promise<FakeCanvas> {
-  const fc: FakeCanvas = { url: "", requests: [], mode: "signed-in", dashboard: "cards", failNext: 0, cookies: [], graphql: [], data, close: async () => {} };
+  const fc: FakeCanvas = { url: "", requests: [], mode: "signed-in", dashboard: "cards", failNext: 0, failStatus: 503, cookies: [], graphql: [], data, close: async () => {} };
   const server: Server = createServer((req, res) => {
     const url = new URL(req.url ?? "/", "http://x");
     fc.requests.push(`${req.method} ${url.pathname}${url.search}`);
@@ -132,7 +134,7 @@ export async function startFakeCanvas(data: FakeCanvasData = { cards: [], groups
     if (p === "/") return html(page(`fetch("/api/v1/dashboard/dashboard_cards").then(r => r.text()).then(() => { document.getElementById("app").textContent = "ok"; });${WRITES}`));
     if (p === "/api/v1/dashboard/dashboard_cards" && fc.failNext > 0) {
       fc.failNext--;
-      res.writeHead(503, { "content-type": "application/json; charset=utf-8" });
+      res.writeHead(fc.failStatus, { "content-type": "application/json; charset=utf-8" });
       return res.end(JSON.stringify({ errors: [{ message: "Service unavailable" }] }));
     }
     if (p === "/api/v1/dashboard/dashboard_cards") return json(fc.data.cards);
