@@ -121,10 +121,10 @@ test("AC-10.3 email status shows per mailbox the last run, seen, delivered, pend
   assert.match(school, /last run \d{4}-\d\d-\d\dT/);
   assert.match(school, /seen 2/);
   assert.match(school, /delivered 0/);
-  assert.match(school, /pending 2/);
+  assert.match(school, /pending 3/, "2 thread tasks and the mailbox's feed-health task");
   assert.match(school, /error: delivery stopped: hub unreachable/);
   assert.match(personal, /seen 1/);
-  assert.match(personal, /pending 1/);
+  assert.match(personal, /pending 2/, "1 thread task and the mailbox's feed-health task");
   assert.equal(c.hub.calls.length + c.hub.refused, before, "status called the hub");
 
   setDevice(c.t.env, "dev-1", c.hub.url);
