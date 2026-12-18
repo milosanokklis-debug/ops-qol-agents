@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { setup, run, db } from "./helpers/email.ts";
+import { retryingFetch } from "../src/email/retry.ts";
 
 const listCalls = (c: Awaited<ReturnType<typeof setup>>, mailbox: string) =>
   c.g.gmailRequests.filter((r) => r.mailbox === mailbox && r.path === "/gmail/v1/users/me/threads").length;
@@ -50,4 +51,18 @@ test("retry: invalid_grant is not retried", async () => {
   c.g.revoked.add("1//RT-school");
   await run(c.env, "run");
   assert.equal(c.g.tokenRequests.filter((p) => p.get("refresh_token") === "1//RT-school").length, 1);
+});
+
+test("retry: a request whose timeout fired is not retried", async () => {
+  let calls = 0;
+  const failing = (async () => {
+    calls++;
+    throw new DOMException("timed out", "TimeoutError");
+  }) as typeof fetch;
+  const f = retryingFetch(failing, { OPS_PC_EMAIL_RETRY_BASE_MS: "0" });
+  await assert.rejects(f("http://127.0.0.1:9/", { signal: AbortSignal.abort() }));
+  assert.equal(calls, 1);
+  calls = 0;
+  await assert.rejects(f("http://127.0.0.1:9/"));
+  assert.equal(calls, 3, "a network error without an aborted signal is retried");
 });
