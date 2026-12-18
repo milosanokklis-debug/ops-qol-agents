@@ -13,6 +13,8 @@ import { gmailClient, GmailError, type GmailThread } from "./gmail.ts";
 import { classify, ClassifyError, type Verdict } from "./classify.ts";
 import { listMailboxes, type Mailbox } from "./mailboxes.ts";
 import { retryingFetch } from "./retry.ts";
+import { classifyError } from "./errors.ts";
+import { reportFailure, reportRecovered } from "./health.ts";
 
 const AGENT = "email";
 const DAY_S = 86_400;
@@ -141,7 +143,10 @@ export async function emailRun(args: string[], io: Io): Promise<number> {
         const error = failure(e);
         failedLabels.push(m.label);
         io.err(`${m.label}: ${error}`);
-        if (!print) store.recordRun({ agent: AGENT, scope: m.label, started_at: started.toISOString(), finished_at: new Date().toISOString(), seen: 0, delivered: 0, error });
+        if (!print) {
+          store.recordRun({ agent: AGENT, scope: m.label, started_at: started.toISOString(), finished_at: new Date().toISOString(), seen: 0, delivered: 0, error });
+          reportFailure(store, m.label, error, classifyError(e));
+        }
         continue;
       }
       if (print) {
@@ -183,8 +188,13 @@ export async function emailRun(args: string[], io: Io): Promise<number> {
       if (error) {
         failedLabels.push(m.label);
         io.err(`${m.label}: ${error}; ${d.pending} pending for the next run`);
+        reportFailure(store, m.label, error, "unknown");
+      } else {
+        reportRecovered(store, m.label);
       }
     }
+    // Health tasks queued after the last delivery go out now; a failure here leaves them for the next run.
+    if (!print && store.pending(AGENT).length > 0) await deliver(store, AGENT, io.env).catch(() => null);
     const failed = failedLabels.length > 0 ? `${failedLabels.length} of ${mailboxes.length} mailboxes failed: ${failedLabels.join(", ")}` : null;
     if (failed) io.err(`email: ${failed}`);
     if (!print) await sendFeedHealth(store, AGENT, io.env, { error: failed, items: seen });
