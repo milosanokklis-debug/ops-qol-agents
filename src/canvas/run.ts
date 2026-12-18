@@ -1,4 +1,5 @@
 // `canvas run [--print]` and `canvas status`: read Canvas, map to Tasks, estimate, queue and deliver.
+import { existsSync, readFileSync } from "node:fs";
 import type { TaskInput } from "@ops-hub/client";
 import type { Io } from "../common/io.ts";
 import { paths, type Env } from "../common/paths.ts";
@@ -6,14 +7,17 @@ import { openStore, type Store } from "../common/store.ts";
 import { sendFeedHealth } from "../common/report.ts";
 import { deliver } from "../common/deliver.ts";
 import { runModel, ModelError } from "../common/model.ts";
-import { openReader } from "./browser.ts";
-import { checkCounts, mapCourse, parseCourses, ParseError } from "./parse.ts";
+import { openReader, type CollectedJson } from "./browser.ts";
+import { checkCounts, mapCourse, parseCourses } from "./parse.ts";
 import { SignInError } from "./signin.ts";
 import { canvasSettings } from "./settings.ts";
 import { checkSignedIn } from "./cli.ts";
 import { reportFailure, reportRecovered, reportSignedOut } from "./health.ts";
+import { classify, TransientError } from "./errors.ts";
+import { withRetry } from "./retry.ts";
 
 const AGENT = "canvas";
+const DEFAULT_RETRY_BASE_MS = 2000;
 
 export interface ReadResult {
   tasks: TaskInput[];
@@ -28,11 +32,13 @@ export async function readCanvas(env: Env): Promise<ReadResult> {
   const r = await openReader({ ...s, headless: true });
   try {
     await r.page.goto(s.canvasUrl + "/");
+    checkResponses(r.page.json());
     await checkSignedIn(r.page, s.canvasUrl);
     const courses = parseCourses(r.page.json());
     const out: ReadResult = { tasks: [], courses: courses.length, assignments: 0, unparsed: 0 };
     for (const c of courses) {
       await r.page.goto(`${s.canvasUrl}/courses/${c.id}/assignments`);
+      checkResponses(r.page.json());
       await checkSignedIn(r.page, s.canvasUrl);
       const m = mapCourse(c, r.page.json(), s.timeZone);
       out.tasks.push(...m.tasks);
@@ -43,6 +49,26 @@ export async function readCanvas(env: Env): Promise<ReadResult> {
     return out;
   } finally {
     await r.close();
+  }
+}
+
+/** What the pages loaded says Canvas failed: an API 401 is a sign-in; 429, 5xx or GraphQL errors are transient. */
+function checkResponses(json: CollectedJson[]): void {
+  for (const j of json) {
+    if (j.status === 401 && j.path.startsWith("/api/v1/")) throw new SignInError("Canvas API answered 401");
+    if (j.status === 429 || j.status >= 500) throw new TransientError(`Canvas API answered ${j.status}`);
+    const errors = (j.body as { errors?: unknown } | null)?.errors;
+    if (j.operations && Array.isArray(errors) && errors.length > 0) throw new TransientError("Canvas GraphQL answered errors");
+  }
+}
+
+/** A session saved by `canvas login` that holds at least one cookie. A damaged file is no session. */
+function hadSavedSession(file: string): boolean {
+  try {
+    const cookies: unknown = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : [];
+    return Array.isArray(cookies) && cookies.length > 0;
+  } catch {
+    return false;
   }
 }
 
@@ -115,37 +141,41 @@ export async function canvasRun(args: string[], io: Io): Promise<number> {
   const print = args.includes("--print");
   const started = new Date().toISOString();
   const store = print ? null : openStore(paths(io.env).dbFile);
+  const hadSession = hadSavedSession(canvasSettings(io.env).sessionFile);
+  const base = Number(io.env.OPS_PC_CANVAS_RETRY_BASE_MS || DEFAULT_RETRY_BASE_MS);
   try {
     let read: ReadResult;
     try {
-      read = await readCanvas(io.env);
+      // At most 3 reads per run, each with a fresh reader; a failed attempt's results are dropped.
+      read = await withRetry(() => readCanvas(io.env), { attempts: 3, baseMs: Number.isFinite(base) && base >= 0 ? base : DEFAULT_RETRY_BASE_MS });
     } catch (e) {
-      if (e instanceof SignInError) {
+      const f = classify(e, { hadSession });
+      if (f.cls === "signed_out" || f.cls === "auth_expired") {
         // A signed-out Canvas is a state, not a crash: exit 0 so the unit does not fail every day. The hub gets one
         // feed-health task per incident (fixed text, no page URL); `canvas status` shows the error. Only a failed
         // delivery of that task fails the run, so the next run retries it.
         const error = "Canvas is signed out; run ops-pc canvas login (owner action)";
         io.err(error);
         if (!store) return 0;
-        reportSignedOut(store, "sign-in page: Canvas is signed out; run ops-pc canvas login");
+        reportSignedOut(store, f);
         const d = await deliver(store, AGENT, io.env).catch(() => null);
         store.recordRun({ agent: AGENT, scope: AGENT, started_at: started, finished_at: new Date().toISOString(), seen: 0, delivered: d?.delivered ?? 0, error });
         await sendFeedHealth(store, AGENT, io.env, { error, items: 0 });
         return !d || d.error || d.pending > 0 ? 1 : 0;
       }
-      const known = e instanceof ParseError;
-      // Other errors (browser crash, timeout) may carry page text: only their kind is reported.
-      const error = known ? (e as Error).message : `Canvas read failed (${(e as Error)?.name ?? "error"})`;
+      const error = f.text;
       io.err(error);
       if (store) {
-        reportFailure(store, error);
+        reportFailure(store, f);
         const d = await deliver(store, AGENT, io.env).catch(() => null);
         store.recordRun({ agent: AGENT, scope: AGENT, started_at: started, finished_at: new Date().toISOString(), seen: 0, delivered: d?.delivered ?? 0, error });
         await sendFeedHealth(store, AGENT, io.env, { error, items: 0 });
       }
-      if (!known) throw e;
+      if (f.cls === "unknown") throw e;
       return 1;
     }
+    // A cross-listed assignment shows up under each course: one task per source_id, the last one wins.
+    read.tasks = [...new Map(read.tasks.map((t) => [t.source_id, t])).values()];
     const counts = `courses ${read.courses}, assignments ${read.assignments}, tasks ${read.tasks.length}, unparsed ${read.unparsed}`;
     if (print) {
       // Estimates need the cache, which lives in the store: --print writes nothing, so it shows none.
