@@ -5,7 +5,7 @@ ops-qol-agents are non-coding agents that help the owner with everyday tasks and
 They run on the owner's PC and talk to the ops-hub:
 
 - **canvas/** reads Canvas in a dedicated Chrome profile and makes one homework Task per assignment. A failed or empty run becomes one important feed-health Task, closed by the next good run.
-- **email/** reads each signed-in Gmail mailbox and makes an email Task for each thread worth acting on. An invite also becomes a calendar proposal the owner approves on the website.
+- **email/** reads each signed-in Gmail mailbox and makes an email Task for each thread worth acting on. An invite also becomes a calendar proposal the owner approves on the website. A failed mailbox becomes one important feed-health Task for that mailbox, closed by its next good run.
 - **scholarships/** is a weekly scout: one `claude -p` call with web search finds scholarships that fit `scholarships/criteria.md` and makes application Tasks.
 - **concierge/** answers the owner's messages (website, phone) through `claude -p` and runs allowlisted hub actions. It is served on loopback for the Cloudflare tunnel and requires an Access JWT.
 - **speech/** is one `speak(text)` with two engines: self-hosted Kokoro and ElevenLabs.
@@ -278,6 +278,8 @@ How each feed uses the model:
 - **Since the last run.** Each mailbox has a cursor: the last good run's start, less 60 s. Gmail is searched with `after:<cursor>`. The first run looks back 7 days (`OPS_PC_EMAIL_LOOKBACK_DAYS`). If a run finds more than 500 threads (`OPS_PC_EMAIL_MAX_THREADS`), the mailbox fails and its cursor stays, so nothing is skipped.
 - **Replies.** An open email task is checked for a reply for 30 days after it was created; after that it stays open and is not fetched again.
 - **Read only.** The Gmail client has GET calls only: the thread list, and threads with `format=metadata` (From and Subject). It has no send, draft, label, archive or delete call.
+- **Retries.** Gmail and token-refresh requests that fail with a network error, 429 or 5xx are tried up to 3 times, after 500 ms and 1 s (base set by `OPS_PC_EMAIL_RETRY_BASE_MS`). 401, 403, 404, a revoked token and the thread cap are not retried.
+- **Feed health per mailbox.** One failing mailbox never stops the others. A failed mailbox leaves one open, important Task (`source_id` `feed-health:<label>:<since>`) whose `meta.error_class`, `meta.error` and `meta.next_step` say what failed and what to do: `revoked_token` (no token, or Google refused it) and `auth_expired` (Gmail 401): run `ops-pc email login <label>`; `transient` (network, 429 or 5xx after retries): nothing if the next run (06:00 or 12:00) succeeds, else check the network and run `ops-pc email run`; `parse` (the model output did not parse): run `ops-pc email run --print` and check it; `unknown` (anything else, a failed delivery too): run `ops-pc email status` and read the error. Later failures update the same Task; the mailbox's next good run closes it. `--print` changes no health state.
 - **No mail text in state.** Status, the run record and error text hold no subject, sender or snippet. `--print` shows subjects, with control characters stripped.
 
 ## Settings (environment)
@@ -293,7 +295,7 @@ How each feed uses the model:
 | `OPS_PC_CANVAS_PROFILE`, `OPS_PC_BROWSER_CHANNEL`, `OPS_PC_TZ` | state dir profile, `chrome`, system zone |
 | `OPS_PC_CLAUDE_BIN`, `OPS_PC_MODEL`, `OPS_PC_MODEL_TIMEOUT_MS` | `claude`, `sonnet`, 300000 |
 | `OPS_PC_OAUTH_REDIRECT`, `OPS_PC_OAUTH_TIMEOUT_SEC`, `OPS_PC_NO_BROWSER` | `http://localhost:8740/oauth2callback`, 300, unset (opens the browser with xdg-open) |
-| `OPS_PC_EMAIL_LOOKBACK_DAYS`, `OPS_PC_EMAIL_MAX_THREADS` | 7, 500 |
+| `OPS_PC_EMAIL_LOOKBACK_DAYS`, `OPS_PC_EMAIL_MAX_THREADS`, `OPS_PC_EMAIL_RETRY_BASE_MS` | 7, 500, 500 |
 | `OPS_PC_GOOGLE_AUTH_URL`, `OPS_PC_GOOGLE_TOKEN_URL`, `OPS_PC_GMAIL_URL` | Google's (https only; tests point them at loopback fakes) |
 | `OPS_PC_SCHOLARSHIP_CRITERIA` | `scholarships/criteria.md` |
 | `OPS_PC_ACCESS_TEAM`, `OPS_PC_CONCIERGE_AUD` | unset: `concierge serve` refuses to start |
