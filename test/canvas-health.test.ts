@@ -155,3 +155,38 @@ test("step 3: an API 401 after a saved session is auth_expired, not retried", as
   fc.failNext = 0;
   fc.failStatus = 503;
 });
+
+const openHealth = (hub: FakeHub) => [...hub.tasks.values()].filter((t) => t.meta?.feed_health === true && t.status === "open");
+
+test("step 4: a good run after a transient incident closes its task", async () => {
+  const { hub, env } = await setup();
+  fc.failNext = 99;
+  assert.equal((await canvasRun(env)).rc, 1);
+  const id = health(hub)[0].source_id;
+  assert.equal(openHealth(hub).length, 1);
+  fc.failNext = 0;
+  const ok = await canvasRun(env);
+  assert.equal(ok.rc, 0, ok.err);
+  assert.equal(hub.tasks.get(`canvas|${id}`)?.status, "done");
+  assert.equal(openHealth(hub).length, 0);
+});
+
+test("step 4: signed_out then persistent transient leaves one open task, now transient, with class in the title", async () => {
+  const { hub, env } = await setup();
+  fc.mode = "login";
+  assert.equal((await canvasRun(env)).rc, 0);
+  const id = health(hub)[0].source_id;
+  assert.match(health(hub)[0].title, /^Canvas feed failed \(signed_out\): /);
+  fc.mode = "signed-in";
+  fc.failNext = 99;
+  assert.equal((await canvasRun(env)).rc, 1);
+  fc.failNext = 0;
+  const open = openHealth(hub);
+  assert.equal(open.length, 1);
+  assert.equal(open[0].source_id, id);
+  assert.equal(open[0].important, true);
+  assert.equal(open[0].meta.error_class, "transient");
+  assert.equal(open[0].meta.error, "Canvas API answered 503");
+  assert.ok(String(open[0].meta.next_step).length > 0);
+  assert.equal(open[0].title, "Canvas feed failed (transient): Canvas API answered 503");
+});
