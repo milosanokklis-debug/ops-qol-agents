@@ -1,6 +1,6 @@
 // Feed health: a failed or zero-result Canvas run is reported to the hub as one important Task the website
 // shows (controller A 2, 2026-11-25). One incident per run of failures: the first failure's time names it, later
-// failures update it (reportFailure re-queues it; reportSignedOut does so only when it is new or its text changed), and the next good run upserts it done. A later failure opens a new incident, because the
+// failures update it (reportFailure re-queues it; reportSignedOut does so only when it is new or its text or class changed), and the next good run upserts it done. A later failure opens a new incident, because the
 // hub never reopens a done task by upsert (contract v2.1).
 import type { TaskInput } from "@ops-hub/client";
 import type { Store } from "../common/store.ts";
@@ -33,7 +33,7 @@ function task(i: Incident, status: "open" | "done"): TaskInput {
     source_id: `feed-health:${i.since}`,
     lane: "personal",
     kind: "personal",
-    title: `Canvas feed failed: ${i.last_error.slice(0, 120)}`,
+    title: `Canvas feed failed (${i.error_class}): ${i.last_error.slice(0, 120)}`,
     url: null,
     due_at: null,
     estimate_min: null,
@@ -48,7 +48,7 @@ export function reportFailure(store: Store, f: Classified, at = new Date().toISO
   const prev = readIncident(store);
   const i: Incident = { since: prev?.since ?? at, runs_failed: (prev?.runs_failed ?? 0) + 1, last_error: f.text, last_failed_at: at, error_class: f.cls, next_step: f.nextStep };
   store.setState(AGENT, INCIDENT, JSON.stringify(i));
-  if (onlyIfChanged && prev && prev.last_error === f.text) return;
+  if (onlyIfChanged && prev && prev.last_error === f.text && prev.error_class === f.cls) return;
   store.queue(AGENT, task(i, "open"));
 }
 
