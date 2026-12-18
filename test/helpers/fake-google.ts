@@ -62,6 +62,10 @@ export interface FakeGoogle {
   accounts: Map<string, string>;
   /** Answer Gmail with this status and body (and WWW-Authenticate), for one mailbox or all. */
   gmailRefusal?: { mailbox?: string; status: number; body: unknown; wwwAuthenticate?: string };
+  /** Answer this many Gmail requests (for one mailbox or all) with this status, counting down. */
+  gmailFlaky?: { mailbox?: string; failures: number; status: number };
+  /** Answer this many token requests with this status, counting down. */
+  tokenFlaky?: { failures: number; status: number };
   /** The scope string a refresh response reports; the full grant when unset. */
   refreshScope?: string;
   /** Threads per mailbox name. */
@@ -109,6 +113,10 @@ export async function startFakeGoogle(opts: FakeGoogleOptions = {}): Promise<Fak
     if (req.method === "POST" && u.pathname === "/token") {
       const p = new URLSearchParams(Buffer.concat(chunks).toString("utf8"));
       g.tokenRequests.push(p);
+      if (g.tokenFlaky && g.tokenFlaky.failures > 0) {
+        g.tokenFlaky.failures--;
+        return json(g.tokenFlaky.status, { error: "backend_error" });
+      }
       if (p.get("client_id") !== CLIENT_ID || p.get("client_secret") !== CLIENT_SECRET) return json(401, { error: "invalid_client" });
       if (p.get("grant_type") === "authorization_code") {
         const auth = g.authRequests.at(-1);
@@ -144,6 +152,11 @@ export async function startFakeGoogle(opts: FakeGoogleOptions = {}): Promise<Fak
       g.gmailRequests.push({ method: req.method ?? "", path: u.pathname, q: u.searchParams.get("q"), mailbox });
       if (req.method !== "GET") return json(405, { error: { code: 405, message: "read only fake" } });
       if (!mailbox || !(mailbox in g.gmail)) return json(401, { error: { code: 401, message: "bad token" } });
+      const flaky = g.gmailFlaky;
+      if (flaky && flaky.failures > 0 && (!flaky.mailbox || flaky.mailbox === mailbox)) {
+        flaky.failures--;
+        return json(flaky.status, { error: { code: flaky.status, message: "flaky fake" } });
+      }
       const refusal = g.gmailRefusal;
       if (refusal && (!refusal.mailbox || refusal.mailbox === mailbox)) {
         res.writeHead(refusal.status, { "content-type": "application/json", ...(refusal.wwwAuthenticate ? { "www-authenticate": refusal.wwwAuthenticate } : {}) });

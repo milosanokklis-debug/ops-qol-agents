@@ -27,6 +27,7 @@ export class GmailError extends Error {
 }
 
 const TIMEOUT_MS = 30_000;
+export const GMAIL_UNREACHABLE = "gmail unreachable";
 
 /** Threads one run may read; more fails the run (the cursor stays) instead of dropping the rest. */
 const DEFAULT_MAX_THREADS = 500;
@@ -66,7 +67,7 @@ export function gmailClient(env: Env, token: string, fetchFn: typeof fetch, labe
     try {
       r = await fetchFn(u, { headers: { authorization: `Bearer ${token}`, accept: "application/json" }, signal: AbortSignal.timeout(TIMEOUT_MS) });
     } catch {
-      throw new GmailError("gmail unreachable");
+      throw new GmailError(GMAIL_UNREACHABLE);
     }
     // Error bodies are not passed on: they can quote request text.
     if (r.status === 401 || r.status === 403) throw new GmailError(await refusal(r, label), r.status);

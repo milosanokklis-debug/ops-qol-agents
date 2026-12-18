@@ -96,6 +96,8 @@ function db<T>(c: Ctx, f: (s: ReturnType<typeof openStore>) => T): T {
 
 const listQueries = (c: Ctx, mailbox: string) =>
   c.g.gmailRequests.filter((r) => r.mailbox === mailbox && r.path === "/gmail/v1/users/me/threads").map((r) => r.q);
+/** Hub task keys without the per-mailbox feed-health tasks. */
+const threadKeys = (c: Ctx) => [...c.hub.tasks.keys()].filter((k) => !k.startsWith("gmail|feed-health:"));
 const afterOf = (q: string | null) => Number(/^after:(\d+)$/.exec(q ?? "")?.[1]);
 
 test("AC-9.1 no cursor: Gmail is asked for after:<now-7d>; then after:<cursor>; OPS_PC_EMAIL_LOOKBACK_DAYS overrides", async () => {
@@ -149,7 +151,7 @@ test("AC-9.3 a class outside the four fails that mailbox only: error in status, 
   const r = await run(c.env, "run");
   assert.equal(r.rc, 0, "one mailbox failed, the other delivered: the unit does not fail");
   assert.match(r.err, /email: 1 of 2 mailboxes failed: school/);
-  assert.deepEqual([...c.hub.tasks.keys()], ["gmail|t-p1"], "the other mailbox still ran");
+  assert.deepEqual(threadKeys(c), ["gmail|t-p1"], "the other mailbox still ran");
   const runs = db(c, (s) => s.lastRuns("email"));
   const school = runs.find((x) => x.scope === "school")!;
   assert.match(school.error ?? "", /classif/);
@@ -173,7 +175,7 @@ test("AC-9.3 a missing class for a thread or a failed model call fails the mailb
   const d = await setup();
   const r = await run({ ...d.env, FAKE_CLAUDE_MODE: "exit" }, "run");
   assert.notEqual(r.rc, 0);
-  assert.equal(d.hub.calls.length, 0);
+  assert.equal(d.hub.calls.filter((t) => !t.meta.feed_health).length, 0, "only feed-health tasks went out");
   assert.equal(db(d, (s) => s.pending("email").length), 0);
   const runs = db(d, (s) => s.lastRuns("email"));
   assert.equal(runs.length, 2);
