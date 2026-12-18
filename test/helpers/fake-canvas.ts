@@ -20,6 +20,8 @@ export interface FakeCanvas {
   mode: "signed-in" | "login" | "off-host";
   /** How "/" loads its courses: GET dashboard_cards (default) or a GraphQL GetUserCourseStatistics query. */
   dashboard: "cards" | "graphql";
+  /** This many dashboard loads fail: dashboard_cards answers 503, the GraphQL dashboard answers 200 with errors. */
+  failNext: number;
   /** Cookie headers seen on GET /whoami. */
   cookies: string[];
   /** GraphQL requests that reached the server: "[other-origin ]METHOD /path[?query] <operationNames|unparseable>". */
@@ -69,7 +71,7 @@ const page = (script: string) =>
   `<!doctype html><html><head><title>Fake Canvas</title></head><body><div id=app>loading</div><script>${script}</script></body></html>`;
 
 export async function startFakeCanvas(data: FakeCanvasData = { cards: [], groups: {} }): Promise<FakeCanvas> {
-  const fc: FakeCanvas = { url: "", requests: [], mode: "signed-in", dashboard: "cards", cookies: [], graphql: [], data, close: async () => {} };
+  const fc: FakeCanvas = { url: "", requests: [], mode: "signed-in", dashboard: "cards", failNext: 0, cookies: [], graphql: [], data, close: async () => {} };
   const server: Server = createServer((req, res) => {
     const url = new URL(req.url ?? "/", "http://x");
     fc.requests.push(`${req.method} ${url.pathname}${url.search}`);
@@ -113,6 +115,10 @@ export async function startFakeCanvas(data: FakeCanvasData = { cards: [], groups
         } catch {}
         fc.graphql.push(`${other}${req.method} ${p}${req.method === "GET" ? "" : url.search} ${names}`);
         res.writeHead(200, { "content-type": "application/json; charset=utf-8", "access-control-allow-origin": "*" });
+        if (names === "GetUserCourseStatistics" && fc.failNext > 0) {
+          fc.failNext--;
+          return res.end(JSON.stringify({ errors: [{ message: "Internal server error" }] }));
+        }
         const stats = names === "GetUserCourseStatistics"
           ? { data: { legacyNode: { _id: "1", enrollments: fc.data.cards.map((c) => { const k = c as { id: string; shortName: string }; return { course: { _id: k.id, name: k.shortName } }; }) } } }
           : { data: { allCourses: [{ _id: "101", name: "Course A" }] } };
@@ -124,6 +130,11 @@ export async function startFakeCanvas(data: FakeCanvasData = { cards: [], groups
     if (req.method !== "GET" && req.method !== "HEAD") { res.writeHead(200); return res.end("written"); }
     if (p === "/" && fc.dashboard === "graphql") return html(page(`fetch("/api/graphql", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ operationName: "GetUserCourseStatistics", query: "query GetUserCourseStatistics { legacyNode { _id } }" }) }).then(r => r.text());`));
     if (p === "/") return html(page(`fetch("/api/v1/dashboard/dashboard_cards").then(r => r.text()).then(() => { document.getElementById("app").textContent = "ok"; });${WRITES}`));
+    if (p === "/api/v1/dashboard/dashboard_cards" && fc.failNext > 0) {
+      fc.failNext--;
+      res.writeHead(503, { "content-type": "application/json; charset=utf-8" });
+      return res.end(JSON.stringify({ errors: [{ message: "Service unavailable" }] }));
+    }
     if (p === "/api/v1/dashboard/dashboard_cards") return json(fc.data.cards);
     let m = /^\/courses\/(\d+)\/assignments$/.exec(p);
     if (m) return html(page(`fetch("/api/v1/courses/${m[1]}/assignment_groups?include[]=assignments&include[]=submission").then(r => r.text());${fc.data.submissions ? `fetch("/api/v1/courses/${m[1]}/students/submissions?per_page=50").then(r => r.text());` : ""}${WRITES}`));
