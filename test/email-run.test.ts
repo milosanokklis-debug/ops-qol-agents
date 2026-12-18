@@ -8,7 +8,7 @@ import { main } from "../src/cli.ts";
 import { loadPrivateKey, publicKeyOf, setDevice } from "../src/common/device.ts";
 import { openStore } from "../src/common/store.ts";
 import { secretStore } from "../src/common/secrets.ts";
-import { saveMailbox } from "../src/email/mailboxes.ts";
+import { mailboxesFile, saveMailbox } from "../src/email/mailboxes.ts";
 import { startFakeHub, type FakeHub } from "./helpers/fake-hub.ts";
 import { startFakeGoogle, CLIENT_ID, CLIENT_SECRET, type FakeGoogle, type FakeThread } from "./helpers/fake-google.ts";
 import { testEnv, captureIo, type TestEnv } from "./helpers/env.ts";
@@ -385,7 +385,7 @@ test("AC-3.2 an email run posts one feed health for email with the threads seen"
   assert.equal(r.rc, 0);
   const seen = [...r.out.matchAll(/threads (\d+)/g)].reduce((n, m) => n + Number(m[1]), 0);
   assert.ok(seen > 0);
-  const h = c.hub.reports.filter((r) => r.path === "/d/v1/feeds/health").map((r) => r.body as Record<string, unknown>);
+  const h = c.hub.reports.filter((r) => r.path === "/d/v1/feeds/health").map((r) => r.body as Record<string, unknown>).filter((b) => b.feed === "email");
   assert.equal(h.length, 1);
   assert.equal(h[0].feed, "email");
   assert.equal(h[0].items, seen);
@@ -397,7 +397,7 @@ test("AC-3.2 an email run with a failed mailbox posts the failed-mailboxes line 
   const c = await setup();
   c.g.gmailRefusal = { status: 403, body: { error: { code: 403, errors: [{ reason: "rateLimitExceeded" }] } } };
   assert.equal((await run(c.env, "run")).rc, 1);
-  const h = c.hub.reports.filter((r) => r.path === "/d/v1/feeds/health").map((r) => r.body as Record<string, unknown>);
+  const h = c.hub.reports.filter((r) => r.path === "/d/v1/feeds/health").map((r) => r.body as Record<string, unknown>).filter((b) => b.feed === "email");
   assert.equal(h.length, 1);
   assert.equal(h[0].last_error, "2 of 2 mailboxes failed: school, personal");
   assert.ok(h[0].last_error_at);
@@ -421,4 +421,29 @@ test("done-when: a hub that answers 500 to reports leaves the email run's exit c
   assert.equal(bad.rc, ok.rc);
   assert.equal(bad.out, ok.out);
   assert.ok(b.hub.reports.length >= 2);
+});
+
+test("feed-health step 1: each mailbox posts its own email.<label> feed health; the aggregate email post stays", async () => {
+  const c = await setup();
+  writeFileSync(mailboxesFile(c.env), JSON.stringify([{ label: "School", address: "school@example.test" }, { label: "home", address: "home@example.test" }]));
+  const s = secretStore(c.env);
+  s.set("gmail:School", "1//RT-school");
+  s.set("gmail:home", "1//RT-personal");
+  c.g.gmailRefusal = { mailbox: "personal", status: 403, body: { error: { code: 403, errors: [{ reason: "rateLimitExceeded" }] } } };
+  assert.equal((await run(c.env, "run")).rc, 0);
+  const h = c.hub.reports.filter((r) => r.path === "/d/v1/feeds/health").map((r) => r.body as Record<string, unknown>);
+  const school = h.find((x) => x.feed === "email.school");
+  const home = h.find((x) => x.feed === "email.home");
+  assert.ok(school?.last_success_at, "email.school posted with last_success_at");
+  assert.equal(school?.last_error, undefined);
+  assert.ok(home?.last_error_at, "email.home posted with last_error_at");
+  assert.match(String(home?.last_error), /gmail 403/);
+  assert.equal(home?.last_success_at, undefined);
+  assert.equal(h.filter((x) => x.feed === "email").length, 1, "aggregate email post still sent");
+});
+
+test("feed-health step 1: --print posts no per-mailbox feed health", async () => {
+  const c = await setup();
+  assert.equal((await run(c.env, "run", "--print")).rc, 0);
+  assert.equal(c.hub.reports.filter((r) => r.path === "/d/v1/feeds/health").length, 0);
 });
