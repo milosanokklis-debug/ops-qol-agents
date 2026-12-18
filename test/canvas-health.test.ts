@@ -190,3 +190,16 @@ test("step 4: signed_out then persistent transient leaves one open task, now tra
   assert.ok(String(open[0].meta.next_step).length > 0);
   assert.equal(open[0].title, "Canvas feed failed (transient): Canvas API answered 503");
 });
+
+test("an incident stored before error classes closes with class unknown, not undefined", async () => {
+  const { hub, env } = await setup();
+  const store = openStore(join((env as Record<string, string | undefined>).OPS_PC_HOME!, "state", "state.db"));
+  store.setState("canvas", "health:incident", JSON.stringify({ since: "2026-12-01T05:30:00.000Z", runs_failed: 1, last_error: "no courses: x", last_failed_at: "2026-12-01T05:30:00.000Z" }));
+  store.close();
+  const ok = await canvasRun(env);
+  assert.equal(ok.rc, 0, ok.err);
+  const done = hub.tasks.get("canvas|feed-health:2026-12-01T05:30:00.000Z");
+  assert.equal(done?.status, "done");
+  assert.equal(done?.title, "Canvas feed failed (unknown): no courses: x");
+  assert.equal(done?.meta.error_class, "unknown");
+});
