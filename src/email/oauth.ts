@@ -62,6 +62,7 @@ export function endpoint(env: Env, key: string, fallback: string): string {
 }
 
 const TOKEN_TIMEOUT_MS = 30_000;
+export const REFRESH_UNREACHABLE = "token refresh failed: network error";
 
 interface Client {
   client_id: string;
@@ -334,7 +335,7 @@ export async function accessToken(env: Env, label: string, fetchFn: typeof fetch
     });
   } catch (e) {
     if (e instanceof TokenError && e.code === "invalid_grant") throw again();
-    throw e instanceof TokenError ? e : new Error("token refresh failed: network error");
+    throw e instanceof TokenError ? e : new Error(REFRESH_UNREACHABLE);
   }
   if (typeof t.access_token !== "string" || !t.access_token) throw new Error("token refresh failed: no access token");
   // A refresh response may list the granted scopes; one without gmail.readonly would only fail later as a bare 403.
