@@ -12,6 +12,7 @@ import { accessToken, SignInAgainError, TokenError } from "./oauth.ts";
 import { gmailClient, GmailError, type GmailThread } from "./gmail.ts";
 import { classify, ClassifyError, type Verdict } from "./classify.ts";
 import { listMailboxes, type Mailbox } from "./mailboxes.ts";
+import { retryingFetch } from "./retry.ts";
 
 const AGENT = "email";
 const DAY_S = 86_400;
@@ -81,8 +82,9 @@ interface MailboxResult {
 
 /** Reads one mailbox. Writes nothing; the caller commits the result. */
 async function readMailbox(m: Mailbox, store: Store, io: Io, since: number): Promise<MailboxResult> {
-  const token = await accessToken(io.env, m.label, io.fetch);
-  const gmail = gmailClient(io.env, token, io.fetch, m.label);
+  const fetchFn = retryingFetch(io.fetch, io.env);
+  const token = await accessToken(io.env, m.label, fetchFn);
+  const gmail = gmailClient(io.env, token, fetchFn, m.label);
   const ids = await gmail.listThreads(`after:${since}`);
   const fresh = ids.filter((id) => store.getState(AGENT, knownKey(m.label, id)) === null);
   const threads: GmailThread[] = [];

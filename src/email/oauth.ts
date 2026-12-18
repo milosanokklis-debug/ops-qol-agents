@@ -120,7 +120,8 @@ async function tokenRequest(fetchFn: typeof fetch, url: string, form: Record<str
     // not JSON
   }
   if (!r.ok) {
-    const code = typeof body.error === "string" && /^[a-z_]{1,40}$/.test(body.error) ? body.error : `HTTP ${r.status}`;
+    const busy = r.status === 429 || r.status >= 500;
+    const code = !busy && typeof body.error === "string" && /^[a-z_]{1,40}$/.test(body.error) ? body.error : `HTTP ${r.status}`;
     throw new TokenError(code);
   }
   return body;
