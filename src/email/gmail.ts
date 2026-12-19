@@ -57,8 +57,7 @@ async function refusal(r: Response, label: string): Promise<string> {
   return other ? `gmail 403 (${other})` : "gmail 403";
 }
 
-export function gmailClient(env: Env, token: string, fetchFn: typeof fetch, label = "<label>") {
-  const max = Number(env.OPS_PC_EMAIL_MAX_THREADS) > 0 ? Number(env.OPS_PC_EMAIL_MAX_THREADS) : DEFAULT_MAX_THREADS;
+export function gmailClient(env: Env, token: string, fetchFn: typeof fetch, label = "<label>", max = DEFAULT_MAX_THREADS) {
   const base = endpoint(env, "OPS_PC_GMAIL_URL", "https://gmail.googleapis.com/gmail/v1").replace(/\/+$/, "");
   const get = async (path: string, params: [string, string][]): Promise<Record<string, unknown>> => {
     const u = new URL(base + path);

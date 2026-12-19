@@ -4,9 +4,10 @@ import { paths, type Env } from "../common/paths.ts";
 
 export const DEFAULT_CANVAS_URL = "https://champlain.instructure.com";
 
-export function canvasSettings(env: Env) {
+/** `canvasUrl` comes from the agent settings (OPS_PC_CANVAS_URL, the hub, the cache or the default). */
+export function canvasSettings(env: Env, canvasUrl = DEFAULT_CANVAS_URL) {
   return {
-    canvasUrl: (env.OPS_PC_CANVAS_URL || DEFAULT_CANVAS_URL).replace(/\/+$/, ""),
+    canvasUrl: canvasUrl.replace(/\/+$/, ""),
     profileDir: env.OPS_PC_CANVAS_PROFILE || join(paths(env).stateDir, "chrome-canvas"),
     /** Canvas session cookies (Chrome drops session cookies on close). Mode 0600, outside the repo. */
     sessionFile: join(paths(env).stateDir, "canvas-session.json"),

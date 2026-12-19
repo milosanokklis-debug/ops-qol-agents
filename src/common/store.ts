@@ -25,6 +25,8 @@ export interface RunRecord {
   seen: number;
   delivered: number;
   error: string | null;
+  /** Where the run's settings came from (`hub v3`, `cache v2`, `defaults`, `+env`); absent for older runs. */
+  settings?: string | null;
 }
 
 export interface LastRun extends RunRecord {
@@ -95,6 +97,8 @@ export function openStore(dbFile: string): Store {
   const db = new DatabaseSync(dbFile);
   db.exec("PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;");
   db.exec(SCHEMA);
+  const runCols = db.prepare("PRAGMA table_info(runs)").all() as unknown as { name: string }[];
+  if (!runCols.some((c) => c.name === "settings")) db.exec("ALTER TABLE runs ADD COLUMN settings TEXT");
   const now = () => new Date().toISOString();
   const row = (r: Raw): OutboxRow => ({ ...r, body: JSON.parse(r.body) as TaskInput });
 
@@ -144,19 +148,19 @@ export function openStore(dbFile: string): Store {
       db.prepare("UPDATE outbox SET last_error=? WHERE source=? AND source_id=?").run(error, source, source_id);
     },
     recordRun(r) {
-      db.prepare("INSERT INTO runs (agent, scope, started_at, finished_at, seen, delivered, error) VALUES (?, ?, ?, ?, ?, ?, ?)").run(
-        r.agent, r.scope, r.started_at, r.finished_at, r.seen, r.delivered, r.error,
+      db.prepare("INSERT INTO runs (agent, scope, started_at, finished_at, seen, delivered, error, settings) VALUES (?, ?, ?, ?, ?, ?, ?, ?)").run(
+        r.agent, r.scope, r.started_at, r.finished_at, r.seen, r.delivered, r.error, r.settings ?? null,
       );
     },
     lastRuns(agent) {
       const pending = (db.prepare("SELECT COUNT(*) AS n FROM outbox WHERE agent=? AND delivered_at IS NULL").get(agent) as { n: number }).n;
       const runs = db
         .prepare(
-          `SELECT agent, scope, started_at, finished_at, seen, delivered, error FROM runs
+          `SELECT agent, scope, started_at, finished_at, seen, delivered, error, settings FROM runs
            WHERE id IN (SELECT MAX(id) FROM runs WHERE agent=? GROUP BY scope) ORDER BY scope`,
         )
         .all(agent) as unknown as RunRecord[];
-      return runs.map((r) => ({ ...r, pending }));
+      return runs.map(({ settings, ...r }) => ({ ...r, ...(settings ? { settings } : {}), pending }));
     },
     getState(agent, key) {
       const r = db.prepare("SELECT value FROM state WHERE agent=? AND key=?").get(agent, key) as { value: string } | undefined;

@@ -4,10 +4,17 @@ import { launchProfile, openReader, saveSession, shape, SIGN_IN_FORM, type Colle
 import { isSignInPage, SignInError } from "./signin.ts";
 import { canvasSettings } from "./settings.ts";
 import { canvasRun, canvasStatus } from "./run.ts";
+import { loadSettings } from "../common/agent-settings.ts";
 
 export async function canvasCommand(args: string[], io: Io): Promise<number> {
   const [cmd] = args;
-  const s = canvasSettings(io.env);
+  if (cmd === "run") return canvasRun(args.slice(1), io);
+  if (cmd === "status") return canvasStatus(io);
+  if (cmd !== "login" && cmd !== "probe") {
+    io.err("usage: ops-pc canvas login | probe | run [--print] | status");
+    return 2;
+  }
+  const s = canvasSettings(io.env, (await loadSettings("canvas", io)).settings.canvas_url);
   if (cmd === "login") {
     // The owner signs in by hand in a headed window. Nothing is blocked here: signing in needs a POST.
     io.out(`Opening Chrome with the Canvas profile (${s.profileDir}).`);
@@ -28,7 +35,7 @@ export async function canvasCommand(args: string[], io: Io): Promise<number> {
     io.out(saved ? `Closed. Canvas session saved (${s.sessionFile}). Check it with: ops-pc canvas probe` : "Closed without a Canvas session. Run ops-pc canvas login again and sign in.");
     return saved ? 0 : 1;
   }
-  if (cmd === "probe") {
+  {
     const r = await openReader({ ...s, headless: true });
     try {
       await r.page.goto(s.canvasUrl + "/");
@@ -48,10 +55,6 @@ export async function canvasCommand(args: string[], io: Io): Promise<number> {
       await r.close();
     }
   }
-  if (cmd === "run") return canvasRun(args.slice(1), io);
-  if (cmd === "status") return canvasStatus(io);
-  io.err("usage: ops-pc canvas login | probe | run [--print] | status");
-  return 2;
 }
 
 /** Throws SignInError naming the page when the reader landed on a sign-in page. */

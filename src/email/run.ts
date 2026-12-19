@@ -3,7 +3,7 @@
 // Mail text (subject, sender, snippet) never reaches status, the run record or an error.
 import type { TaskInput } from "@ops-hub/client";
 import type { Io } from "../common/io.ts";
-import { paths, type Env } from "../common/paths.ts";
+import { paths } from "../common/paths.ts";
 import { openStore, type Store } from "../common/store.ts";
 import { sendFeedHealth } from "../common/report.ts";
 import { deliver } from "../common/deliver.ts";
@@ -13,6 +13,7 @@ import { gmailClient, GmailError, type GmailThread } from "./gmail.ts";
 import { classify, ClassifyError, type Verdict } from "./classify.ts";
 import { listMailboxes, type Mailbox } from "./mailboxes.ts";
 import { retryingFetch } from "./retry.ts";
+import { contextBlock, gmailQuery, loadSettings, type EmailSettings } from "../common/agent-settings.ts";
 import { classifyError } from "./errors.ts";
 import { reportFailure, reportRecovered } from "./health.ts";
 
@@ -20,8 +21,6 @@ const AGENT = "email";
 const DAY_S = 86_400;
 /** The cursor is set this far before the run started, so mail Gmail indexes late is not missed. */
 const OVERLAP_S = 60;
-/** Replies are looked for this long after a task is created; older open tasks stay open and are not fetched. */
-const REPLY_WINDOW_MS = 30 * 86_400_000;
 
 /** Mail text printed to a terminal: no control characters (escape sequences). */
 const printable = (s: string) => s.replace(/[\u0000-\u001f\u007f-\u009f]+/g, " ");
@@ -47,11 +46,6 @@ export interface Known {
   created_at: string;
   open: boolean;
   task: TaskInput;
-}
-
-function lookbackDays(env: Env): number {
-  const n = Number(env.OPS_PC_EMAIL_LOOKBACK_DAYS || 7);
-  return Number.isFinite(n) && n > 0 ? n : 7;
 }
 
 export function threadUrl(m: Mailbox, threadId: string): string {
@@ -84,23 +78,23 @@ interface MailboxResult {
 }
 
 /** Reads one mailbox. Writes nothing; the caller commits the result. */
-async function readMailbox(m: Mailbox, store: Store, io: Io, since: number): Promise<MailboxResult> {
+async function readMailbox(m: Mailbox, store: Store, io: Io, since: number, s: EmailSettings): Promise<MailboxResult> {
   const fetchFn = retryingFetch(io.fetch, io.env);
   const token = await accessToken(io.env, m.label, fetchFn);
-  const gmail = gmailClient(io.env, token, fetchFn, m.label);
-  const ids = await gmail.listThreads(`after:${since}`);
+  const gmail = gmailClient(io.env, token, fetchFn, m.label, s.max_threads);
+  const ids = await gmail.listThreads(gmailQuery(since, s));
   const fresh = ids.filter((id) => store.getState(AGENT, knownKey(m.label, id)) === null);
   const threads: GmailThread[] = [];
   for (const id of fresh) {
     const t = await gmail.getThread(id);
     if (t) threads.push(t);
   }
-  const verdicts = await classify(threads, io.env);
+  const verdicts = await classify(threads, io.env, s.importance_rule + contextBlock(s.context_notes, s.context_links));
   // Reply detection: an open task whose thread has a message this mailbox sent after the task was created.
   const replied: TaskInput[] = [];
   for (const [, value] of store.listState(AGENT, knownKey(m.label, ""))) {
     const k = JSON.parse(value) as Known;
-    if (!k.open || Date.now() - Date.parse(k.created_at) > REPLY_WINDOW_MS) continue;
+    if (!k.open || Date.now() - Date.parse(k.created_at) > s.reply_window_days * 86_400_000) continue;
     const t = await gmail.getThread(k.task.source_id);
     if (t?.messages.some((x) => x.sent && x.at > Date.parse(k.created_at))) replied.push({ ...k.task, status: "done" });
   }
@@ -127,6 +121,8 @@ export async function emailRun(args: string[], io: Io): Promise<number> {
     io.err("no mailboxes: sign one in with ops-pc email login <label>");
     return 1;
   }
+  const loaded = await loadSettings(AGENT, io, !print);
+  const s = loaded.settings;
   const store = openStore(paths(io.env).dbFile);
   // A mailbox succeeds when it was read and its delivery had no error (a delivery error counts as failed).
   const failedLabels: string[] = [];
@@ -136,16 +132,16 @@ export async function emailRun(args: string[], io: Io): Promise<number> {
       const started = new Date();
       const startedS = Math.floor(started.getTime() / 1000);
       const cursor = Number(store.getState(AGENT, cursorKey(m.label)));
-      const since = cursor > 0 ? cursor : startedS - Math.round(lookbackDays(io.env) * DAY_S);
+      const since = cursor > 0 ? cursor : startedS - Math.round(s.lookback_days * DAY_S);
       let r: MailboxResult;
       try {
-        r = await readMailbox(m, store, io, since);
+        r = await readMailbox(m, store, io, since, s);
       } catch (e) {
         const error = failure(e);
         failedLabels.push(m.label);
         io.err(`${m.label}: ${error}`);
         if (!print) {
-          store.recordRun({ agent: AGENT, scope: m.label, started_at: started.toISOString(), finished_at: new Date().toISOString(), seen: 0, delivered: 0, error });
+          store.recordRun({ agent: AGENT, scope: m.label, started_at: started.toISOString(), finished_at: new Date().toISOString(), seen: 0, delivered: 0, error, settings: loaded.source });
           reportFailure(store, m.label, error, classifyError(e));
           await sendFeedHealth(store, mailboxFeed(m), io.env, { error });
         }
@@ -184,7 +180,7 @@ export async function emailRun(args: string[], io: Io): Promise<number> {
       if (ps.error && !d.error) d.error = `proposals: ${ps.error}`;
       // Hub error details can echo a task's fields: keep only the part before the first colon.
       const error = d.error ? `delivery stopped: ${d.error.split(":")[0]}` : null;
-      store.recordRun({ agent: AGENT, scope: m.label, started_at: created, finished_at: new Date().toISOString(), seen: r.seen, delivered: d.delivered, error });
+      store.recordRun({ agent: AGENT, scope: m.label, started_at: created, finished_at: new Date().toISOString(), seen: r.seen, delivered: d.delivered, error, settings: loaded.source });
       seen += r.seen;
       io.out(`${m.label}: threads ${r.seen}, kept ${r.kept.length}, replied ${r.replied.length}; delivered ${d.delivered}, pending ${d.pending}`);
       if (error) {
