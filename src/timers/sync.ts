@@ -1,6 +1,6 @@
 // `ops-pc sync` (contract v3.73), every minute from ops-pc-sync.timer: seeds the hub with the defaults for feeds it has
 // no settings for, applies a changed version (validated again, cached, that feed's timer re-rendered, enabled or
-// disabled), starts the run requests the hub hands over (v3.74: also Canvas sign-ins), and reports each timer's state. A hub before v3.73 answers
+// disabled), starts the run requests the hub hands over (v3.75: also Canvas sign-ins), and reports each timer's state. A hub before v3.73 answers
 // 404: nothing changes and the timers keep today's schedule.
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";

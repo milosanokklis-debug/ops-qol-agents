@@ -90,7 +90,7 @@ export async function canvasCommand(args: string[], io: Io): Promise<number> {
   return 2;
 }
 
-/** Tells the hub how the sign-in it asked for ended (v3.74): `{ok, note}` only, never a cookie. */
+/** Tells the hub how the sign-in it asked for ended (v3.75): `{ok, note}` only, never a cookie. */
 async function reportLogin(io: Io, id: string, note: string, ok: boolean): Promise<void> {
   try {
     const r = await signedFetch(io.env, "POST", `/d/v1/pc-agents/runs/${encodeURIComponent(id)}/result`, { ok, note }, io.fetch, 10_000);

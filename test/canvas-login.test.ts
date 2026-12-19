@@ -37,7 +37,7 @@ const noSecrets = (hub: FakeHub) => {
   assert.ok(!/fake-session|fake-log|_normandy_session|password/i.test(sent), sent);
 };
 
-test("v3.74: login --request that saves a session posts ok true signed in and one connections report", async () => {
+test("v3.75: login --request that saves a session posts ok true signed in and one connections report", async () => {
   fc.mode = "signed-in";
   const { hub, env } = await setup(`${fc.url}/set-session`);
   const r = await login(env, "school2", "--request", "r1", "--timeout-min", "0.05");
@@ -48,7 +48,7 @@ test("v3.74: login --request that saves a session posts ok true signed in and on
   noSecrets(hub);
 });
 
-test("v3.74: login --request with nobody signing in closes at the timeout and posts ok false", async () => {
+test("v3.75: login --request with nobody signing in closes at the timeout and posts ok false", async () => {
   fc.mode = "login";
   const { hub, env } = await setup(fc.url);
   const r = await login(env, "school", "--request", "r2", "--timeout-min", "0.05");
@@ -59,21 +59,21 @@ test("v3.74: login --request with nobody signing in closes at the timeout and po
   noSecrets(hub);
 });
 
-test("v3.74: a bad --timeout-min is a usage error and opens nothing", async () => {
+test("v3.75: a bad --timeout-min is a usage error and opens nothing", async () => {
   const { hub, env } = await setup(fc.url);
   const r = await login(env, "school", "--request", "r3", "--timeout-min", "0");
   assert.equal(r.rc, 2);
   assert.deepEqual(results(hub, "r3"), []);
 });
 
-test("v3.74: login --request whose Chrome cannot start posts ok false, so the request does not stay claimed", async () => {
+test("v3.75: login --request whose Chrome cannot start posts ok false, so the request does not stay claimed", async () => {
   const { hub, env } = await setup(fc.url);
   const r = await login({ ...env, OPS_PC_BROWSER_CHANNEL: "no-such-channel" }, "school", "--request", "r4", "--timeout-min", "0.05");
   assert.equal(r.rc, 1);
   assert.deepEqual(results(hub, "r4"), [{ ok: false, note: "could not open Chrome on this PC" }]);
 });
 
-test("v3.74: login --request whose Canvas page does not load posts ok false and closes Chrome", async () => {
+test("v3.75: login --request whose Canvas page does not load posts ok false and closes Chrome", async () => {
   const { hub, env } = await setup("http://127.0.0.1:1");
   const r = await login(env, "school", "--request", "r5", "--timeout-min", "0.05");
   assert.equal(r.rc, 1);

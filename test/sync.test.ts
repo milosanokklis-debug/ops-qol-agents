@@ -146,7 +146,7 @@ const once = (reqs: unknown[]) => () => {
   return r;
 };
 
-test("v3.74: sync asks for login requests; with no display it posts the manual step and starts nothing", async () => {
+test("v3.75: sync asks for login requests; with no display it posts the manual step and starts nothing", async () => {
   const c = await setup();
   servePcAgents(c.hub, all, once([{ id: "lg-1", agent: "canvas", action: "login", label: "school2", state: "claimed" }]));
   const r = await sync(c);
@@ -156,7 +156,7 @@ test("v3.74: sync asks for login requests; with no display it posts the manual s
   assert.equal(r.rc, 0, r.err);
 });
 
-test("v3.74: with a display, sync starts the sign-in as a transient unit with the display and posts nothing", async () => {
+test("v3.75: with a display, sync starts the sign-in as a transient unit with the display and posts nothing", async () => {
   const c = await setup();
   c.env.FAKE_SYSTEMD_ENV = "PATH=/usr/bin\\nDISPLAY=:0\\nXAUTHORITY=/run/user/1000/xauth\\n";
   servePcAgents(c.hub, all, once([{ id: "lg-2", agent: "canvas", action: "login", label: "school2", state: "claimed" }]));
@@ -169,7 +169,7 @@ test("v3.74: with a display, sync starts the sign-in as a transient unit with th
   assert.equal(r.rc, 0, r.err);
 });
 
-test("v3.74: a sign-in already open, a failed start and a bad label each post ok false", async () => {
+test("v3.75: a sign-in already open, a failed start and a bad label each post ok false", async () => {
   const c = await setup();
   c.env.FAKE_SYSTEMD_ENV = "WAYLAND_DISPLAY=wayland-0\\n";
   c.env.FAKE_SERVICE_STATE = "active";
