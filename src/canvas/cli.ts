@@ -30,7 +30,15 @@ export async function canvasCommand(args: string[], io: Io): Promise<number> {
     // The owner signs in by hand in a headed window. Nothing is blocked here: signing in needs a POST.
     io.out(`Opening Chrome with the Canvas profile of ${label} (${s.profileDir}).`);
     io.out(`Sign in to ${s.canvasUrl}, then close the window.`);
-    const ctx = await launchProfile({ ...s, headless: io.env.OPS_PC_LOGIN_HEADLESS === "1" });
+    let ctx: Awaited<ReturnType<typeof launchProfile>>;
+    try {
+      ctx = await launchProfile({ ...s, headless: io.env.OPS_PC_LOGIN_HEADLESS === "1" });
+    } catch (e) {
+      if (request === undefined) throw e;
+      io.err(`canvas login: Chrome did not start (${(e as Error).message.split("\n")[0]})`);
+      await reportLogin(io, request, "could not open Chrome on this PC", false);
+      return 1;
+    }
     const page = ctx.pages()[0] ?? (await ctx.newPage());
     await page.goto(s.canvasUrl);
     // Chrome drops Canvas's session cookies when it closes, so save them while the owner is signed in.
