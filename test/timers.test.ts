@@ -82,7 +82,7 @@ test("AC-3.2 timers install writes the units and enables each timer with systemc
   assert.match(r.out, /enable-linger/);
 });
 
-// Step 6: timers render from the agent settings (contract v3.72).
+// Step 6: timers render from the agent settings (contract v3.73).
 const fakeSystemctl = (root: string) => {
   const bin = join(root, "sysbin");
   mkdirSync(bin, { recursive: true });

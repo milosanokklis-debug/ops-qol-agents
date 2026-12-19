@@ -1,4 +1,4 @@
-// Contract v3.72: what each timer feed watches for and the context it uses, its schedule and pause flag. Edited on the
+// Contract v3.73: what each timer feed watches for and the context it uses, its schedule and pause flag. Edited on the
 // website (hub versions); each run reads them at start: env overrides, then the hub (10 s), then the local cache, then
 // the defaults below (today's values). Settings never hold a secret; validation mirrors ops-hub src/pc-agents.ts.
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";

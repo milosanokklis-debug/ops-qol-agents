@@ -132,7 +132,7 @@ test("step 7: a version with a secret is refused without echoing it and not appl
   assert.equal(readCache(c.env, "email", captureIo(c.env)), null);
 });
 
-test("step 7: a hub that answers 404 (before v3.72) leaves the units alone and exits 0", async () => {
+test("step 7: a hub that answers 404 (before v3.73) leaves the units alone and exits 0", async () => {
   const c = await setup();
   const r = await sync(c);
   assert.equal(r.rc, 0, r.err);

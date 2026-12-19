@@ -1,6 +1,6 @@
-// `ops-pc sync` (contract v3.72), every minute from ops-pc-sync.timer: seeds the hub with the defaults for feeds it has
+// `ops-pc sync` (contract v3.73), every minute from ops-pc-sync.timer: seeds the hub with the defaults for feeds it has
 // no settings for, applies a changed version (validated again, cached, that feed's timer re-rendered, enabled or
-// disabled), starts the run requests the hub hands over, and reports each timer's state. A hub before v3.72 answers
+// disabled), starts the run requests the hub hands over, and reports each timer's state. A hub before v3.73 answers
 // 404: nothing changes and the timers keep today's schedule.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";

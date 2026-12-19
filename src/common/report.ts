@@ -2,7 +2,7 @@
 // the personal agents' connections (POST /d/v1/connections, source ops-pc).
 // A report never throws, never retries and waits at most 5 s; a failure is one stderr line without any body.
 // The vendored client 0.2.0 has no call for these routes, so the request is signed here like its deviceClient does
-// (signedFetch; the v3.72 PC agent settings and sync use it too).
+// (signedFetch; the v3.73 PC agent settings and sync use it too).
 import { importPrivateKey, signRequest } from "@ops-hub/client";
 import type { Env } from "./paths.ts";
 import type { Store } from "./store.ts";

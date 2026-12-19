@@ -84,7 +84,7 @@ export async function startFakeHub(device: { id: string; publicKey: string }): P
   return hub;
 }
 
-/** v3.72: answers GET /d/v1/pc-agents/sync (and ?agent=) with the current versions `agents()` gives; other paths as before. */
+/** v3.73: answers GET /d/v1/pc-agents/sync (and ?agent=) with the current versions `agents()` gives; other paths as before. */
 export function servePcAgents(hub: FakeHub, agents: () => Record<string, unknown>[], runRequests: () => unknown[] = () => []): void {
   const prev = hub.route;
   hub.route = (method, path, body) => {

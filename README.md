@@ -120,7 +120,7 @@ before the rename keep their `ops-pc-agents:` names; new ones get `ops-qol-agent
 | `ops-pc scholarships status` | Reads the outbox: last run, matches, pending. Never calls the hub. |
 | `ops-pc timers install --print` | Prints the systemd user units. Writes nothing. |
 | `ops-pc timers install` | Writes the units to `~/.config/systemd/user/` and enables the timers on each feed's schedule from its settings (defaults: Canvas 05:30, email 06:00 and 12:00, scout Mondays 07:00, local time; a paused feed's timer is disabled) and `ops-pc-sync.timer` (every minute). |
-| `ops-pc sync` | Run by `ops-pc-sync.timer` every minute: seeds the hub with the defaults, applies a changed schedule, pause or settings version from the website, starts a run-now request (`systemctl --user start --no-block`), reports each timer's next run. A hub before contract v3.72 answers 404 and nothing changes. |
+| `ops-pc sync` | Run by `ops-pc-sync.timer` every minute: seeds the hub with the defaults, applies a changed schedule, pause or settings version from the website, starts a run-now request (`systemctl --user start --no-block`), reports each timer's next run. A hub before contract v3.73 answers 404 and nothing changes. |
 | `ops-pc timers status` | `systemctl --user list-timers` for the ops-pc timers. |
 | `ops-pc concierge ask [--conversation <id>] <text>` | One concierge turn without the server. Reads and writes the hub like the service does. |
 | `ops-pc concierge ask --print ...` | Same, but only reads the hub: no hub writes, no held job, no history, no email start. |
@@ -286,7 +286,7 @@ How each feed uses the model:
 
 ## Agent settings (the website)
 
-What each timer feed watches for and the context it uses, its schedule and pause flag are edited on the website's Agents tab (Timer agents) and kept on the hub as versions (contract v3.72): each edit is a new version with who changed it, and any version can be restored. Settings never hold a secret: the hub and this PC refuse key names like token or password and values that look like credentials.
+What each timer feed watches for and the context it uses, its schedule and pause flag are edited on the website's Agents tab (Timer agents) and kept on the hub as versions (contract v3.73): each edit is a new version with who changed it, and any version can be restored. Settings never hold a secret: the hub and this PC refuse key names like token or password and values that look like credentials.
 
 - **Email:** senders to watch or skip, labels, subject words, keywords (the Gmail search becomes `after:<cursor> {from:... label:"..." subject:"..." "..."} -from:...`), the importance rule (default [email/IMPORTANCE.md](email/IMPORTANCE.md)), lookback days, max threads, reply window, notes and links.
 - **Scholarships:** criteria (default `scholarships/criteria.md`), search keywords, sites to look on first or skip, a minimum award, notes and links.
