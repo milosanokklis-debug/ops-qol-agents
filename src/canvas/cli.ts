@@ -1,23 +1,25 @@
-// `ops-pc canvas login|probe|run|status`
+// `ops-pc canvas login [<label>] | probe [<label>] | run | status`
 import type { Io } from "../common/io.ts";
 import { launchProfile, openReader, saveSession, shape, SIGN_IN_FORM, type CollectedJson, type ReadOnlyPage } from "./browser.ts";
 import { isSignInPage, SignInError } from "./signin.ts";
-import { canvasSettings } from "./settings.ts";
+import { canvasSettings, DEFAULT_LABEL, saveCanvasAccount } from "./settings.ts";
 import { canvasRun, canvasStatus } from "./run.ts";
 import { loadSettings } from "../common/agent-settings.ts";
 
 export async function canvasCommand(args: string[], io: Io): Promise<number> {
-  const [cmd] = args;
-  if (cmd === "run") return canvasRun(args.slice(1), io);
-  if (cmd === "status") return canvasStatus(io);
-  if (cmd !== "login" && cmd !== "probe") {
-    io.err("usage: ops-pc canvas login | probe | run [--print] | status");
+  const [cmd, arg] = args;
+  const label = (cmd === "login" || cmd === "probe") && arg ? arg : DEFAULT_LABEL;
+  let s: ReturnType<typeof canvasSettings>;
+  try {
+    s = canvasSettings(io.env, label, (await loadSettings("canvas", io, false)).settings.canvas_url);
+  } catch (e) {
+    io.err((e as Error).message);
     return 2;
   }
-  const s = canvasSettings(io.env, (await loadSettings("canvas", io)).settings.canvas_url);
+  const again = label === DEFAULT_LABEL ? "" : ` ${label}`;
   if (cmd === "login") {
     // The owner signs in by hand in a headed window. Nothing is blocked here: signing in needs a POST.
-    io.out(`Opening Chrome with the Canvas profile (${s.profileDir}).`);
+    io.out(`Opening Chrome with the Canvas profile of ${label} (${s.profileDir}).`);
     io.out(`Sign in to ${s.canvasUrl}, then close the window.`);
     const ctx = await launchProfile({ ...s, headless: false });
     const page = ctx.pages()[0] ?? (await ctx.newPage());
@@ -32,10 +34,11 @@ export async function canvasCommand(args: string[], io: Io): Promise<number> {
         // the window is closing
       }
     }
-    io.out(saved ? `Closed. Canvas session saved (${s.sessionFile}). Check it with: ops-pc canvas probe` : "Closed without a Canvas session. Run ops-pc canvas login again and sign in.");
+    if (saved) saveCanvasAccount(io.env, label);
+    io.out(saved ? `Closed. Canvas session saved (${s.sessionFile}). Check it with: ops-pc canvas probe${again}` : `Closed without a Canvas session. Run ops-pc canvas login${again} again and sign in.`);
     return saved ? 0 : 1;
   }
-  {
+  if (cmd === "probe") {
     const r = await openReader({ ...s, headless: true });
     try {
       await r.page.goto(s.canvasUrl + "/");
@@ -55,6 +58,10 @@ export async function canvasCommand(args: string[], io: Io): Promise<number> {
       await r.close();
     }
   }
+  if (cmd === "run") return canvasRun(args.slice(1), io);
+  if (cmd === "status") return canvasStatus(io);
+  io.err("usage: ops-pc canvas login [<label>] | probe [<label>] | run [--print] | status");
+  return 2;
 }
 
 /** Throws SignInError naming the page when the reader landed on a sign-in page. */

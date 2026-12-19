@@ -5,13 +5,14 @@ import type { Io } from "../common/io.ts";
 import { paths, type Env } from "../common/paths.ts";
 import { openStore, type Store } from "../common/store.ts";
 import { sendFeedHealth } from "../common/report.ts";
+import { sendConnections } from "../common/connections.ts";
 import { deliver } from "../common/deliver.ts";
 import { runModel, ModelError } from "../common/model.ts";
 import { openReader, type CollectedJson } from "./browser.ts";
 import { checkCounts, mapCourse, parseCourses } from "./parse.ts";
 import { SignInError } from "./signin.ts";
-import { canvasSettings } from "./settings.ts";
-import { contextBlock, loadSettings } from "../common/agent-settings.ts";
+import { canvasSettings, DEFAULT_LABEL, listCanvasAccounts } from "./settings.ts";
+import { contextBlock, loadSettings, type Loaded } from "../common/agent-settings.ts";
 import { checkSignedIn } from "./cli.ts";
 import { reportFailure, reportRecovered, reportSignedOut } from "./health.ts";
 import { classify, TransientError } from "./errors.ts";
@@ -27,9 +28,9 @@ export interface ReadResult {
   unparsed: number;
 }
 
-/** Opens the dashboard and each course's assignment list; maps what the pages loaded. */
-export async function readCanvas(env: Env, canvasUrl: string): Promise<ReadResult> {
-  const s = canvasSettings(env, canvasUrl);
+/** Opens the dashboard and each course's assignment list of one account label; maps what the pages loaded. */
+export async function readCanvas(env: Env, label = DEFAULT_LABEL, canvasUrl?: string): Promise<ReadResult> {
+  const s = canvasSettings(env, label, canvasUrl);
   const r = await openReader({ ...s, headless: true });
   try {
     await r.page.goto(s.canvasUrl + "/");
@@ -64,7 +65,7 @@ function checkResponses(json: CollectedJson[]): void {
 }
 
 /** A session saved by `canvas login` that holds at least one cookie. A damaged file is no session. */
-function hadSavedSession(file: string): boolean {
+export function hadSavedSession(file: string): boolean {
   try {
     const cookies: unknown = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : [];
     return Array.isArray(cookies) && cookies.length > 0;
@@ -138,81 +139,105 @@ async function estimate(tasks: TaskInput[], store: Store, env: Env, notes: strin
   }
 }
 
+/** Runs every account label in turn; the exit code is the worst of them. Then refreshes the hub's connection rows. */
 export async function canvasRun(args: string[], io: Io): Promise<number> {
   const print = args.includes("--print");
-  const started = new Date().toISOString();
   const loaded = await loadSettings(AGENT, io, !print);
   const store = print ? null : openStore(paths(io.env).dbFile);
-  const hadSession = hadSavedSession(canvasSettings(io.env, loaded.settings.canvas_url).sessionFile);
-  const base = Number(io.env.OPS_PC_CANVAS_RETRY_BASE_MS || DEFAULT_RETRY_BASE_MS);
+  let rc = 0;
+  let unknown: unknown = null;
   try {
-    let read: ReadResult;
-    try {
-      // At most 3 reads per run, each with a fresh reader; a failed attempt's results are dropped.
-      read = await withRetry(() => readCanvas(io.env, loaded.settings.canvas_url), { attempts: 3, baseMs: Number.isFinite(base) && base >= 0 ? base : DEFAULT_RETRY_BASE_MS });
-    } catch (e) {
-      const f = classify(e, { hadSession });
-      if (f.cls === "signed_out" || f.cls === "auth_expired") {
-        // A signed-out Canvas is a state, not a crash: exit 0 so the unit does not fail every day. The hub gets one
-        // feed-health task per incident (fixed text, no page URL); `canvas status` shows the error. Only a failed
-        // delivery of that task fails the run, so the next run retries it.
-        const error = "Canvas is signed out; run ops-pc canvas login (owner action)";
-        io.err(error);
-        if (!store) return 0;
-        reportSignedOut(store, f);
-        const d = await deliver(store, AGENT, io.env).catch(() => null);
-        store.recordRun({ agent: AGENT, scope: AGENT, started_at: started, finished_at: new Date().toISOString(), seen: 0, delivered: d?.delivered ?? 0, error, settings: loaded.source });
-        await sendFeedHealth(store, AGENT, io.env, { error, items: 0 });
-        return !d || d.error || d.pending > 0 ? 1 : 0;
+    for (const label of listCanvasAccounts(io.env)) {
+      try {
+        rc = Math.max(rc, await runLabel(label, store, io, loaded));
+      } catch (e) {
+        unknown ??= e;
       }
-      const error = f.text;
-      io.err(error);
-      if (store) {
-        reportFailure(store, f);
-        const d = await deliver(store, AGENT, io.env).catch(() => null);
-        store.recordRun({ agent: AGENT, scope: AGENT, started_at: started, finished_at: new Date().toISOString(), seen: 0, delivered: d?.delivered ?? 0, error, settings: loaded.source });
-        await sendFeedHealth(store, AGENT, io.env, { error, items: 0 });
-      }
-      if (f.cls === "unknown") throw e;
-      return 1;
     }
-    // A cross-listed assignment shows up under each course: one task per source_id, the last one wins.
-    read.tasks = [...new Map(read.tasks.map((t) => [t.source_id, t])).values()];
-    const counts = `courses ${read.courses}, assignments ${read.assignments}, tasks ${read.tasks.length}, unparsed ${read.unparsed}`;
-    if (print) {
-      // Estimates need the cache, which lives in the store: --print writes nothing, so it shows none.
-      for (const t of read.tasks) io.out(`${t.status.padEnd(4)} ${t.due_at ?? "no due date"}  ${t.title}  (${t.source_id})`);
-      io.out(counts);
-      return 0;
-    }
-    await estimate(read.tasks, store!, io.env, loaded.settings.context_notes);
-    for (const t of read.tasks) store!.queue(AGENT, t);
-    reportRecovered(store!);
-    const d = await deliver(store!, AGENT, io.env);
-    store!.recordRun({ agent: AGENT, scope: AGENT, started_at: started, finished_at: new Date().toISOString(), seen: read.tasks.length, delivered: d.delivered, error: d.error, settings: loaded.source });
-    // Hub error details can echo a task's fields: keep only the part before the first colon.
-    await sendFeedHealth(store!, AGENT, io.env, { error: d.error && `delivery stopped: ${d.error.split(":")[0]}`, items: read.tasks.length });
-    io.out(`${counts}; delivered ${d.delivered}, pending ${d.pending}`);
-    if (d.error) {
-      io.err(`delivery stopped: ${d.error}; ${d.pending} pending for the next run`);
-      return 1;
-    }
-    return 0;
   } finally {
     store?.close();
   }
+  if (!print) await sendConnections(io.env);
+  if (unknown) throw unknown;
+  return rc;
+}
+
+/** The runs table scope of a label: `canvas` for `default`, as before labels existed. */
+const scopeOf = (label: string) => (label === DEFAULT_LABEL ? AGENT : label);
+
+async function runLabel(label: string, store: Store | null, io: Io, loaded: Loaded<"canvas">): Promise<number> {
+  const started = new Date().toISOString();
+  const s = canvasSettings(io.env, label, loaded.settings.canvas_url);
+  const scope = scopeOf(label);
+  const login = label === DEFAULT_LABEL ? "ops-pc canvas login" : `ops-pc canvas login ${label}`;
+  const hadSession = hadSavedSession(s.sessionFile);
+  const base = Number(io.env.OPS_PC_CANVAS_RETRY_BASE_MS || DEFAULT_RETRY_BASE_MS);
+  let read: ReadResult;
+  try {
+    // At most 3 reads per run, each with a fresh reader; a failed attempt's results are dropped.
+    read = await withRetry(() => readCanvas(io.env, label, s.canvasUrl), { attempts: 3, baseMs: Number.isFinite(base) && base >= 0 ? base : DEFAULT_RETRY_BASE_MS });
+  } catch (e) {
+    const c = classify(e, { hadSession });
+    const f = { ...c, text: c.text.replace("ops-pc canvas login", login), nextStep: c.nextStep.replace("ops-pc canvas login", login) };
+    if (f.cls === "signed_out" || f.cls === "auth_expired") {
+      // A signed-out Canvas is a state, not a crash: exit 0 so the unit does not fail every day. The hub gets one
+      // feed-health task per incident (fixed text, no page URL); `canvas status` shows the error. Only a failed
+      // delivery of that task fails the run, so the next run retries it.
+      const error = `Canvas is signed out; run ${login} (owner action)`;
+      io.err(label === DEFAULT_LABEL ? error : `${label}: ${error}`);
+      if (!store) return 0;
+      reportSignedOut(store, label, f);
+      const d = await deliver(store, AGENT, io.env).catch(() => null);
+      store.recordRun({ agent: AGENT, scope, started_at: started, finished_at: new Date().toISOString(), seen: 0, delivered: d?.delivered ?? 0, error, settings: loaded.source });
+      await sendFeedHealth(store, s.feed, io.env, { error, items: 0 });
+      return !d || d.error || d.pending > 0 ? 1 : 0;
+    }
+    const error = f.text;
+    io.err(label === DEFAULT_LABEL ? error : `${label}: ${error}`);
+    if (store) {
+      reportFailure(store, label, f);
+      const d = await deliver(store, AGENT, io.env).catch(() => null);
+      store.recordRun({ agent: AGENT, scope, started_at: started, finished_at: new Date().toISOString(), seen: 0, delivered: d?.delivered ?? 0, error, settings: loaded.source });
+      await sendFeedHealth(store, s.feed, io.env, { error, items: 0 });
+    }
+    if (f.cls === "unknown") throw e;
+    return 1;
+  }
+  // A cross-listed assignment shows up under each course: one task per source_id, the last one wins.
+  read.tasks = [...new Map(read.tasks.map((t) => [t.source_id, t])).values()];
+  const counts = `courses ${read.courses}, assignments ${read.assignments}, tasks ${read.tasks.length}, unparsed ${read.unparsed}`;
+  if (!store) {
+    // Estimates need the cache, which lives in the store: --print writes nothing, so it shows none.
+    for (const t of read.tasks) io.out(`${t.status.padEnd(4)} ${t.due_at ?? "no due date"}  ${t.title}  (${t.source_id})`);
+    io.out(counts);
+    return 0;
+  }
+  await estimate(read.tasks, store, io.env, loaded.settings.context_notes);
+  for (const t of read.tasks) store.queue(AGENT, t);
+  reportRecovered(store, label);
+  const d = await deliver(store, AGENT, io.env);
+  store.recordRun({ agent: AGENT, scope, started_at: started, finished_at: new Date().toISOString(), seen: read.tasks.length, delivered: d.delivered, error: d.error, settings: loaded.source });
+  // Hub error details can echo a task's fields: keep only the part before the first colon.
+  await sendFeedHealth(store, s.feed, io.env, { error: d.error && `delivery stopped: ${d.error.split(":")[0]}`, items: read.tasks.length });
+  io.out(`${counts}; delivered ${d.delivered}, pending ${d.pending}`);
+  if (d.error) {
+    io.err(`delivery stopped: ${d.error}; ${d.pending} pending for the next run`);
+    return 1;
+  }
+  return 0;
 }
 
 export function canvasStatus(io: Io): number {
   const store = openStore(paths(io.env).dbFile);
   try {
-    const runs = store.lastRuns(AGENT);
-    if (runs.length === 0) {
-      io.out(`canvas: no runs yet; pending ${store.pending(AGENT).length}`);
-      return 0;
-    }
-    for (const r of runs) {
-      io.out(`canvas  last run ${r.finished_at}  seen ${r.seen}  delivered ${r.delivered}  pending ${r.pending}${r.error ? `  error: ${r.error}` : ""}`);
+    const runs = new Map(store.lastRuns(AGENT).map((r) => [r.scope, r]));
+    for (const label of listCanvasAccounts(io.env)) {
+      const r = runs.get(scopeOf(label));
+      if (!r) {
+        io.out(`canvas ${label}  no runs yet; pending ${store.pending(AGENT).length}`);
+        continue;
+      }
+      io.out(`canvas ${label}  last run ${r.finished_at}  seen ${r.seen}  delivered ${r.delivered}  pending ${r.pending}${r.error ? `  error: ${r.error}` : ""}`);
     }
     return 0;
   } finally {

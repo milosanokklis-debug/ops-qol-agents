@@ -11,12 +11,14 @@ import { speechCommand } from "./speech/speech.ts";
 import { setupCommand } from "./setup/setup.ts";
 import { slidesCommand } from "./slides/cli.ts";
 import { migrateLegacy } from "./common/paths.ts";
+import { connectionsCommand } from "./common/connections.ts";
 
 const USAGE = `usage: ops-pc <agent> <command>
   setup --lane personal|work [--user-only] [--port <n>] [--dry-run]   (the same as ./install.sh)
   device init [--force] [--lane personal|work] | set <id> [--url <hub url>] | show
-  canvas login | probe | run [--print] | status
+  canvas login [<label>] | probe [<label>] | run [--print] | status
   email setup-client | login <label> | run [--print] | status
+  connections [--json] [--report]   (the Canvas and email accounts' sign-in state; --report sends it to the hub)
   scholarships run [--print] | status
   timers install [--print] | status
   sync   (every minute from ops-pc-sync.timer: settings, schedules and run-now from the website)
@@ -36,6 +38,7 @@ export async function main(argv: string[], io: Io = processIo()): Promise<number
     if (agent === "device") return await deviceCommand(rest, io);
     if (agent === "canvas") return await canvasCommand(rest, io);
     if (agent === "email") return await emailCommand(rest, io);
+    if (agent === "connections") return await connectionsCommand(rest, io);
     if (agent === "scholarships") return await scholarshipsCommand(rest, io);
     if (agent === "timers") return await timersCommand(rest, io);
     if (agent === "sync") return await syncCommand(io);

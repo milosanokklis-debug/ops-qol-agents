@@ -231,7 +231,7 @@ test("done-when: a hub that answers 500 to reports leaves the canvas run's exit 
   const bad = await run(b.env, "run");
   assert.equal(bad.rc, ok.rc);
   assert.equal(bad.out, ok.out);
-  assert.equal(b.hub.reports.length, 2);
+  assert.deepEqual(b.hub.reports.map((r) => r.path).sort(), ["/d/v1/connections", "/d/v1/feeds/health", "/d/v1/runs"]);
   await a.hub.close();
   await b.hub.close();
 });
