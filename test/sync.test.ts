@@ -27,7 +27,7 @@ async function setup(): Promise<Ctx> {
   writeFileSync(join(bin, "systemctl"), [
     "#!/usr/bin/env bash",
     `echo "$*" >> ${log}`,
-    'if [ "$2" = show ]; then printf "NextElapseUSecRealtime=@1766318400\\nActiveState=active\\n"; fi',
+    'if [ "$2" = show ]; then case "${@: -1}" in *.service) echo "${FAKE_SERVICE_STATE:-inactive}" ;; *) printf "NextElapseUSecRealtime=@1766318400\\nActiveState=active\\n" ;; esac; fi',
     "",
   ].join("\n"));
   chmodSync(join(bin, "systemctl"), 0o755);
@@ -119,6 +119,21 @@ test("step 7: a claimed run request starts the service without waiting and posts
   assert.equal(res.length, 1);
   assert.equal((res[0].body as { ok: boolean }).ok, true);
   assert.equal((posts(c, /\/runs\/rq-2\/result$/)[0]?.body as { ok?: boolean } | undefined)?.ok, false);
+  assert.equal(r.rc, 0, r.err);
+});
+
+test("step 7: a run request while the service is running reports already running and starts nothing", async () => {
+  const c = await setup();
+  c.env.FAKE_SERVICE_STATE = "activating";
+  let reqs: unknown[] = [{ id: "rq-3", agent: "email", state: "claimed" }];
+  servePcAgents(c.hub, all, () => {
+    const r = reqs;
+    reqs = [];
+    return r;
+  });
+  const r = await sync(c);
+  assert.ok(!c.calls().some((x) => x.startsWith("--user start")), c.calls().join("\n"));
+  assert.deepEqual(posts(c, /\/runs\/rq-3\/result$/).map((p) => p.body), [{ ok: false, note: "already running" }]);
   assert.equal(r.rc, 0, r.err);
 });
 
