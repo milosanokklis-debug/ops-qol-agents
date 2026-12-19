@@ -6,6 +6,7 @@ import { main } from "../src/cli.ts";
 import { loadPrivateKey, publicKeyOf, setDevice } from "../src/common/device.ts";
 import { DEFAULTS, defaultsFor, readCache } from "../src/common/agent-settings.ts";
 import { unitDir } from "../src/timers/timers.ts";
+import { paths } from "../src/common/paths.ts";
 import { startFakeHub, servePcAgents, type FakeHub } from "./helpers/fake-hub.ts";
 import { testEnv, captureIo } from "./helpers/env.ts";
 
@@ -138,4 +139,14 @@ test("step 7: a hub that answers 404 (before v3.72) leaves the units alone and e
   assert.deepEqual(c.calls(), []);
   assert.ok(!existsSync(join(c.dir, "ops-pc-email.timer")));
   assert.equal(posts(c, /./).length, 0);
+});
+
+test("step 7: a cache that cannot be written leaves that agent unapplied, applies the others and exits 1", async () => {
+  const c = await setup();
+  servePcAgents(c.hub, () => all());
+  mkdirSync(join(paths(c.env).configDir, "agent-settings.json.tmp"), { recursive: true });
+  const r = await sync(c);
+  assert.equal(r.rc, 1);
+  assert.match(r.err, /settings cache not written/);
+  assert.ok(!c.calls().some((x) => /enable --now ops-pc-(canvas|email|scholarships)\.timer/.test(x)), c.calls().join("\n"));
 });

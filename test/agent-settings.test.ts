@@ -177,3 +177,14 @@ test("AC-5.5 gmailQuery quotes owner text so it cannot change the query's struct
   );
   assert.equal(gmailQuery(100, { ...s, keywords: ['"()'] }), "after:100");
 });
+
+test("AC-5.2 a cache that cannot be written does not stop the run: the hub version is used and the failure is said", async () => {
+  const c = await setup();
+  servePcAgents(c.hub, () => [EMAIL_V(1, { senders_include: ["prof@school.edu"] })]);
+  mkdirSync(join(paths(c.env).configDir, "agent-settings.json.tmp"), { recursive: true });
+  const r = await run(c.env, "email", "run");
+  assert.equal(r.rc, 0, r.err);
+  assert.match(queries(c)[0], /^after:\d+ \{from:prof@school\.edu\}$/);
+  assert.match(r.err, /email settings cache not written/);
+  assert.equal(lastRun(c, "email").settings, "hub v1");
+});
