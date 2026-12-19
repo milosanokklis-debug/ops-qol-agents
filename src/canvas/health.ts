@@ -19,7 +19,7 @@ interface Incident {
   next_step: string;
 }
 
-function readIncident(store: Store, label: string): Incident | null {
+export function readIncident(store: Store, label: string): Incident | null {
   const raw = store.getState(AGENT, incidentKey(label));
   try {
     return raw ? ({ error_class: "unknown", next_step: "", ...JSON.parse(raw) } as Incident) : null;

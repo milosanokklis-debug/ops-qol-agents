@@ -5,6 +5,7 @@ import type { Io } from "../common/io.ts";
 import { paths, type Env } from "../common/paths.ts";
 import { openStore, type Store } from "../common/store.ts";
 import { sendFeedHealth } from "../common/report.ts";
+import { sendConnections } from "../common/connections.ts";
 import { deliver } from "../common/deliver.ts";
 import { runModel, ModelError } from "../common/model.ts";
 import { openReader, type CollectedJson } from "./browser.ts";
@@ -63,7 +64,7 @@ function checkResponses(json: CollectedJson[]): void {
 }
 
 /** A session saved by `canvas login` that holds at least one cookie. A damaged file is no session. */
-function hadSavedSession(file: string): boolean {
+export function hadSavedSession(file: string): boolean {
   try {
     const cookies: unknown = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : [];
     return Array.isArray(cookies) && cookies.length > 0;
@@ -137,17 +138,18 @@ async function estimate(tasks: TaskInput[], store: Store, env: Env): Promise<voi
   }
 }
 
-/** Runs every account label in turn; the exit code is the worst of them. */
+/** Runs every account label in turn; the exit code is the worst of them. Then refreshes the hub's connection rows. */
 export async function canvasRun(args: string[], io: Io): Promise<number> {
   const print = args.includes("--print");
   const store = print ? null : openStore(paths(io.env).dbFile);
+  let rc = 0;
   try {
-    let rc = 0;
     for (const label of listCanvasAccounts(io.env)) rc = Math.max(rc, await runLabel(label, store, io));
-    return rc;
   } finally {
     store?.close();
   }
+  if (!print) await sendConnections(io.env);
+  return rc;
 }
 
 /** The runs table scope of a label: `canvas` for `default`, as before labels existed. */
