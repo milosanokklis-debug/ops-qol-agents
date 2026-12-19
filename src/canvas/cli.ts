@@ -48,8 +48,8 @@ export async function canvasCommand(args: string[], io: Io): Promise<number> {
     if (timedOut) await ctx.close();
     if (saved) saveCanvasAccount(io.env, label);
     if (request !== undefined) {
-      await reportLogin(io, request, saved ? "signed in" : timedOut ? `nobody signed in within ${timeoutMin} minutes` : "closed without a Canvas session", saved > 0);
       await sendConnections(io.env);
+      await reportLogin(io, request, saved ? "signed in" : timedOut ? `nobody signed in within ${timeoutMin} minutes` : "closed without a Canvas session", saved > 0);
     }
     io.out(saved ? `Closed. Canvas session saved (${s.sessionFile}). Check it with: ops-pc canvas probe${again}` : `Closed without a Canvas session. Run ops-pc canvas login${again} again and sign in.`);
     return saved ? 0 : 1;
