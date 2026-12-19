@@ -278,7 +278,13 @@ function envOverrides<A extends AgentName>(agent: A, s: SettingsOf[A], env: Env)
 /** A feed's settings for this run. A good hub answer is also written to the cache; `hub: false` (--print) skips the hub. */
 export async function loadSettings<A extends AgentName>(agent: A, io: Io, hub = true): Promise<Loaded<A>> {
   const fresh = hub ? await fromHub(agent, io) : null;
-  if (fresh) writeCache(io.env, agent, fresh);
+  if (fresh) {
+    try {
+      writeCache(io.env, agent, fresh);
+    } catch (e) {
+      io.err(`${agent} settings cache not written (${(e as NodeJS.ErrnoException).code ?? (e as Error).name}); this run uses hub v${fresh.version}`);
+    }
+  }
   const cached = fresh ? null : readCache(io.env, agent, io);
   const v = fresh ?? cached ?? defaultsFor(agent);
   const source = fresh ? `hub v${fresh.version}` : cached ? `cache v${cached.version}` : "defaults";

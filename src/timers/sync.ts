@@ -106,6 +106,7 @@ export async function syncCommand(io: Io): Promise<number> {
 function applyVersions(io: Io, store: Store, rows: Record<string, unknown>[]): { agents: AgentName[]; failed: boolean } {
   const todo: { agent: AgentName; version: number; paused: boolean }[] = [];
   let wrote = false;
+  let cacheFailed = false;
   for (const row of rows) {
     const agent = row?.agent;
     if (!isAgent(agent) || store.getState(STATE, `applied:${agent}`) === String(row.version)) continue;
@@ -116,7 +117,13 @@ function applyVersions(io: Io, store: Store, rows: Record<string, unknown>[]): {
       io.err(`sync: ${agent} settings v${String(row.version).slice(0, 10)} refused: ${(e as Error).message}`);
       continue;
     }
-    writeCache(io.env, agent, v);
+    try {
+      writeCache(io.env, agent, v);
+    } catch (e) {
+      io.err(`sync: ${agent} settings cache not written (${(e as NodeJS.ErrnoException).code ?? (e as Error).name}); v${v.version} not applied`);
+      cacheFailed = true;
+      continue;
+    }
     wrote = writeTimer(io, agent, v.schedule) || wrote;
     todo.push({ agent, version: v.version!, paused: v.paused });
   }
@@ -124,7 +131,7 @@ function applyVersions(io: Io, store: Store, rows: Record<string, unknown>[]): {
     io.err("sync: systemctl --user daemon-reload failed");
     return { agents: [], failed: true };
   }
-  let failed = false;
+  let failed = cacheFailed;
   const agents: AgentName[] = [];
   for (const t of todo) {
     const name = `ops-pc-${t.agent}.timer`;
