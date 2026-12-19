@@ -77,6 +77,7 @@ test("AC-3.2 timers install writes the units and enables each timer with systemc
     "--user enable --now ops-pc-canvas.timer",
     "--user enable --now ops-pc-email.timer",
     "--user enable --now ops-pc-scholarships.timer",
+    "--user enable --now ops-pc-sync.timer",
   ]);
   assert.match(r.out, /enable-linger/);
 });
@@ -123,4 +124,15 @@ test("step 6: install uses the cached schedule; a paused agent's timer is disabl
   assert.ok(sys.calls().includes("--user disable --now ops-pc-scholarships.timer"), sys.calls().join("\n"));
   assert.ok(!sys.calls().includes("--user enable --now ops-pc-scholarships.timer"));
   assert.ok(sys.calls().includes("--user enable --now ops-pc-email.timer"));
+});
+
+test("step 7: install adds the minute sync timer, with no catch-up after boot", async () => {
+  const t = testEnv();
+  const u = units((await run(t.env, "install", "--print")).out);
+  assert.ok(u.get("ops-pc-sync.service")!.includes(`ExecStart=${join(REPO, "bin", "ops-pc")} sync`), u.get("ops-pc-sync.service"));
+  assert.match(u.get("ops-pc-sync.service")!, /Type=oneshot/);
+  const timer = u.get("ops-pc-sync.timer")!;
+  assert.deepEqual(timer.match(/^OnCalendar=.*$/gm), ["OnCalendar=*-*-* *:*:00"]);
+  assert.doesNotMatch(timer, /Persistent/);
+  assert.match(timer, /WantedBy=timers.target/);
 });

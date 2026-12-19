@@ -1,0 +1,141 @@
+import { test, after } from "node:test";
+import assert from "node:assert/strict";
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { main } from "../src/cli.ts";
+import { loadPrivateKey, publicKeyOf, setDevice } from "../src/common/device.ts";
+import { DEFAULTS, defaultsFor, readCache } from "../src/common/agent-settings.ts";
+import { unitDir } from "../src/timers/timers.ts";
+import { startFakeHub, servePcAgents, type FakeHub } from "./helpers/fake-hub.ts";
+import { testEnv, captureIo } from "./helpers/env.ts";
+
+const closers: (() => Promise<void>)[] = [];
+after(() => Promise.allSettled(closers.map((c) => c())));
+
+interface Ctx { hub: FakeHub; env: Record<string, string | undefined>; calls: () => string[]; dir: string }
+
+async function setup(): Promise<Ctx> {
+  const t = testEnv();
+  await main(["device", "init"], captureIo(t.env));
+  const hub = await startFakeHub({ id: "dev-1", publicKey: await publicKeyOf(loadPrivateKey(t.env)!) });
+  setDevice(t.env, "dev-1", hub.url);
+  closers.push(hub.close);
+  const bin = join(t.root, "sysbin");
+  mkdirSync(bin);
+  const log = join(t.root, "systemctl.log");
+  writeFileSync(join(bin, "systemctl"), [
+    "#!/usr/bin/env bash",
+    `echo "$*" >> ${log}`,
+    'if [ "$2" = show ]; then printf "NextElapseUSecRealtime=@1766318400\\nActiveState=active\\n"; fi',
+    "",
+  ].join("\n"));
+  chmodSync(join(bin, "systemctl"), 0o755);
+  const env = { ...t.env, PATH: `${bin}:${t.env.PATH}` };
+  // Seed, status and run results answer like the hub.
+  const prev = hub.route;
+  hub.route = (method, path, body) => {
+    if (method === "POST" && path === "/d/v1/pc-agents/seed") return [200, { ...(body as object), version: 1, device_id: "dev-1", changed_by: "device:dev-1", note: "defaults" }];
+    if (method === "POST" && path === "/d/v1/pc-agents/status") return [200, { ok: true }];
+    if (method === "POST" && /^\/d\/v1\/pc-agents\/runs\/[^/]+\/result$/.test(path)) return [200, { state: "done" }];
+    return prev(method, path, body);
+  };
+  return { hub, env, calls: () => (existsSync(log) ? readFileSync(log, "utf8").trim().split("\n") : []), dir: unitDir(env) };
+}
+
+const version = (agent: "canvas" | "email" | "scholarships", v: number, over: Record<string, unknown> = {}) => ({
+  agent, version: v, settings: defaultsFor(agent).settings, schedule: DEFAULTS[agent].schedule, paused: false, ...over,
+});
+const all = (over: Partial<Record<string, ReturnType<typeof version>>> = {}) => [
+  over.canvas ?? version("canvas", 1), over.email ?? version("email", 1), over.scholarships ?? version("scholarships", 1),
+];
+const sync = async (c: Ctx) => {
+  const io = captureIo(c.env);
+  const rc = await main(["sync"], io);
+  return { rc, out: io.lines.join("\n"), err: io.errors.join("\n") };
+};
+const posts = (c: Ctx, path: RegExp) => c.hub.requests.filter((r) => r.method === "POST" && path.test(r.path));
+
+test("step 7: a new email schedule rewrites only the email timer and reloads once; a second sync with no change does nothing", async () => {
+  const c = await setup();
+  let current = all();
+  servePcAgents(c.hub, () => current);
+  assert.equal((await sync(c)).rc, 0);
+  const before = c.calls().length;
+  const canvasTimer = readFileSync(join(c.dir, "ops-pc-canvas.timer"), "utf8");
+
+  current = all({ email: version("email", 2, { schedule: { days: ["mon", "wed"], times: ["07:15"] } }) });
+  const r = await sync(c);
+  assert.equal(r.rc, 0, r.err);
+  assert.match(readFileSync(join(c.dir, "ops-pc-email.timer"), "utf8"), /^OnCalendar=Mon,Wed \*-\*-\* 07:15:00$/m);
+  assert.equal(readFileSync(join(c.dir, "ops-pc-canvas.timer"), "utf8"), canvasTimer);
+  const second = c.calls().slice(before);
+  assert.equal(second.filter((x) => x === "--user daemon-reload").length, 1, second.join("\n"));
+  assert.ok(second.includes("--user enable --now ops-pc-email.timer"), second.join("\n"));
+  assert.ok(!second.some((x) => /ops-pc-(canvas|scholarships)\.timer/.test(x) && !/ show /.test(x)), second.join("\n"));
+  assert.equal(readCache(c.env, "email", captureIo(c.env))!.version, 2);
+  const status = posts(c, /^\/d\/v1\/pc-agents\/status$/).at(-1)!.body as { agents: { agent: string; applied_version: number; next_run_at: string | null; timer_state: string }[] };
+  assert.deepEqual(status.agents.find((a) => a.agent === "email"), { agent: "email", applied_version: 2, next_run_at: "2025-12-21T12:00:00.000Z", timer_state: "active" });
+
+  const n = c.calls().length;
+  const statusPosts = posts(c, /status$/).length;
+  assert.equal((await sync(c)).rc, 0);
+  assert.deepEqual(c.calls().slice(n).filter((x) => !/ show /.test(x)), []);
+  assert.equal(posts(c, /status$/).length, statusPosts, "status posted with no change inside 30 minutes");
+});
+
+test("step 7: agents the hub has no settings for are seeded from the defaults", async () => {
+  const c = await setup();
+  servePcAgents(c.hub, () => [version("email", 4)]);
+  const r = await sync(c);
+  assert.equal(r.rc, 0, r.err);
+  const seeds = posts(c, /^\/d\/v1\/pc-agents\/seed$/).map((p) => p.body as { agent: string; settings: unknown; schedule: unknown; paused: boolean });
+  assert.deepEqual(seeds.map((s) => s.agent).sort(), ["canvas", "scholarships"]);
+  const sch = seeds.find((s) => s.agent === "scholarships")!;
+  assert.deepEqual(sch, { agent: "scholarships", settings: defaultsFor("scholarships").settings, schedule: DEFAULTS.scholarships.schedule, paused: false });
+});
+
+test("step 7: a paused version disables its timer and keeps the unit file", async () => {
+  const c = await setup();
+  servePcAgents(c.hub, () => all({ canvas: version("canvas", 2, { paused: true }) }));
+  assert.equal((await sync(c)).rc, 0);
+  assert.ok(c.calls().includes("--user disable --now ops-pc-canvas.timer"), c.calls().join("\n"));
+  assert.ok(!c.calls().includes("--user enable --now ops-pc-canvas.timer"));
+  assert.ok(existsSync(join(c.dir, "ops-pc-canvas.timer")));
+});
+
+test("step 7: a claimed run request starts the service without waiting and posts the result", async () => {
+  const c = await setup();
+  let reqs: unknown[] = [{ id: "rq-1", agent: "scholarships", state: "claimed" }, { id: "rq-2", agent: "../../etc", state: "claimed" }];
+  servePcAgents(c.hub, all, () => {
+    const r = reqs;
+    reqs = [];
+    return r;
+  });
+  const r = await sync(c);
+  assert.ok(c.calls().includes("--user start --no-block ops-pc-scholarships.service"), c.calls().join("\n"));
+  assert.ok(!c.calls().some((x) => x.includes("etc")), "an unknown agent reached systemctl");
+  const res = posts(c, /\/runs\/rq-1\/result$/);
+  assert.equal(res.length, 1);
+  assert.equal((res[0].body as { ok: boolean }).ok, true);
+  assert.equal((posts(c, /\/runs\/rq-2\/result$/)[0]?.body as { ok?: boolean } | undefined)?.ok, false);
+  assert.equal(r.rc, 0, r.err);
+});
+
+test("step 7: a version with a secret is refused without echoing it and not applied", async () => {
+  const c = await setup();
+  servePcAgents(c.hub, () => all({ email: version("email", 3, { settings: { ...defaultsFor("email").settings, keywords: ["sk-abcdefghijklmnopqrstuvwxyz"] }, schedule: { days: ["fri"], times: ["09:00"] } }) }));
+  const r = await sync(c);
+  assert.match(r.err, /settings\.keywords\[0\]/);
+  assert.ok(!`${r.out}\n${r.err}`.includes("sk-abc"));
+  assert.ok(!existsSync(join(c.dir, "ops-pc-email.timer")) || !/Fri/.test(readFileSync(join(c.dir, "ops-pc-email.timer"), "utf8")));
+  assert.equal(readCache(c.env, "email", captureIo(c.env)), null);
+});
+
+test("step 7: a hub that answers 404 (before v3.72) leaves the units alone and exits 0", async () => {
+  const c = await setup();
+  const r = await sync(c);
+  assert.equal(r.rc, 0, r.err);
+  assert.deepEqual(c.calls(), []);
+  assert.ok(!existsSync(join(c.dir, "ops-pc-email.timer")));
+  assert.equal(posts(c, /./).length, 0);
+});
