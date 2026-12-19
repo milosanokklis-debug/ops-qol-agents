@@ -14,7 +14,7 @@ import { migrateLegacy } from "./common/paths.ts";
 const USAGE = `usage: ops-pc <agent> <command>
   setup --lane personal|work [--user-only] [--port <n>] [--dry-run]   (the same as ./install.sh)
   device init [--force] [--lane personal|work] | set <id> [--url <hub url>] | show
-  canvas login | probe | run [--print] | status
+  canvas login [<label>] | probe [<label>] | run [--print] | status
   email setup-client | login <label> | run [--print] | status
   scholarships run [--print] | status
   timers install [--print] | status

@@ -7,7 +7,8 @@ import type { Store } from "../common/store.ts";
 import type { Classified, ErrorClass } from "./errors.ts";
 
 const AGENT = "canvas";
-const INCIDENT = "health:incident";
+/** The `default` label keeps the key and task id from before labels existed, so an open incident stays one. */
+const incidentKey = (label: string) => (label === "default" ? "health:incident" : `health:incident:${label}`);
 
 interface Incident {
   since: string;
@@ -18,8 +19,8 @@ interface Incident {
   next_step: string;
 }
 
-function readIncident(store: Store): Incident | null {
-  const raw = store.getState(AGENT, INCIDENT);
+function readIncident(store: Store, label: string): Incident | null {
+  const raw = store.getState(AGENT, incidentKey(label));
   try {
     return raw ? ({ error_class: "unknown", next_step: "", ...JSON.parse(raw) } as Incident) : null;
   } catch {
@@ -27,40 +28,41 @@ function readIncident(store: Store): Incident | null {
   }
 }
 
-function task(i: Incident, status: "open" | "done"): TaskInput {
+function task(i: Incident, label: string, status: "open" | "done"): TaskInput {
+  const def = label === "default";
   return {
     source: "canvas",
-    source_id: `feed-health:${i.since}`,
+    source_id: def ? `feed-health:${i.since}` : `feed-health:${label}:${i.since}`,
     lane: "personal",
     kind: "personal",
-    title: `Canvas feed failed (${i.error_class}): ${i.last_error.slice(0, 120)}`,
+    title: `Canvas${def ? "" : ` (${label})`} feed failed (${i.error_class}): ${i.last_error.slice(0, 120)}`,
     url: null,
     due_at: null,
     estimate_min: null,
     status,
     important: true,
-    meta: { feed_health: true, error: i.last_error, runs_failed: i.runs_failed, since: i.since, last_failed_at: i.last_failed_at, error_class: i.error_class, next_step: i.next_step },
+    meta: { feed_health: true, ...(def ? {} : { account: label }), error: i.last_error, runs_failed: i.runs_failed, since: i.since, last_failed_at: i.last_failed_at, error_class: i.error_class, next_step: i.next_step },
   };
 }
 
 /** Queues the open incident task for a failed run. `f.text` is this repo's fixed error text (no page content). */
-export function reportFailure(store: Store, f: Classified, at = new Date().toISOString(), onlyIfChanged = false): void {
-  const prev = readIncident(store);
+export function reportFailure(store: Store, label: string, f: Classified, at = new Date().toISOString(), onlyIfChanged = false): void {
+  const prev = readIncident(store, label);
   const i: Incident = { since: prev?.since ?? at, runs_failed: (prev?.runs_failed ?? 0) + 1, last_error: f.text, last_failed_at: at, error_class: f.cls, next_step: f.nextStep };
-  store.setState(AGENT, INCIDENT, JSON.stringify(i));
+  store.setState(AGENT, incidentKey(label), JSON.stringify(i));
   if (onlyIfChanged && prev && prev.last_error === f.text && prev.error_class === f.cls) return;
-  store.queue(AGENT, task(i, "open"));
+  store.queue(AGENT, task(i, label, "open"));
 }
 
 /** A signed-out run: updates the counters, but queues the hub task only for a new incident or a changed error. */
-export function reportSignedOut(store: Store, f: Classified, at = new Date().toISOString()): void {
-  reportFailure(store, f, at, true);
+export function reportSignedOut(store: Store, label: string, f: Classified, at = new Date().toISOString()): void {
+  reportFailure(store, label, f, at, true);
 }
 
 /** After a good read: queues the open incident as done and forgets it. No incident, nothing queued. */
-export function reportRecovered(store: Store): void {
-  const i = readIncident(store);
+export function reportRecovered(store: Store, label: string): void {
+  const i = readIncident(store, label);
   if (!i) return;
-  store.queue(AGENT, task(i, "done"));
-  store.setState(AGENT, INCIDENT, null);
+  store.queue(AGENT, task(i, label, "done"));
+  store.setState(AGENT, incidentKey(label), null);
 }

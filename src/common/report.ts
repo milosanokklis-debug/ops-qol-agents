@@ -6,7 +6,7 @@ import type { Env } from "./paths.ts";
 import type { Store } from "./store.ts";
 import { hubSettings, loadPrivateKey } from "./device.ts";
 
-export type Feed = "canvas" | "email" | `email.${string}` | "scholarships" | "concierge" | "slides";
+export type Feed = "canvas" | `canvas.${string}` | "email" | `email.${string}` | "scholarships" | "concierge" | "slides";
 
 export interface RunReport {
   started_at: string;
