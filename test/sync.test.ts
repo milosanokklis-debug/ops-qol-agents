@@ -28,9 +28,12 @@ async function setup(): Promise<Ctx> {
     "#!/usr/bin/env bash",
     `echo "$*" >> ${log}`,
     'if [ "$2" = show ]; then case "${@: -1}" in *.service) echo "${FAKE_SERVICE_STATE:-inactive}" ;; *) printf "NextElapseUSecRealtime=@1766318400\\nActiveState=active\\n" ;; esac; fi',
+    'if [ "$2" = show-environment ]; then printf "%b" "${FAKE_SYSTEMD_ENV:-PATH=/usr/bin\\nHOME=/home/u\\n}"; fi',
     "",
   ].join("\n"));
   chmodSync(join(bin, "systemctl"), 0o755);
+  writeFileSync(join(bin, "systemd-run"), ["#!/usr/bin/env bash", `echo "systemd-run $*" >> ${log}`, 'exit "${FAKE_SYSTEMD_RUN_RC:-0}"', ""].join("\n"));
+  chmodSync(join(bin, "systemd-run"), 0o755);
   const env = { ...t.env, PATH: `${bin}:${t.env.PATH}` };
   // Seed, status and run results answer like the hub.
   const prev = hub.route;
@@ -135,6 +138,53 @@ test("step 7: a run request while the service is running reports already running
   assert.ok(!c.calls().some((x) => x.startsWith("--user start")), c.calls().join("\n"));
   assert.deepEqual(posts(c, /\/runs\/rq-3\/result$/).map((p) => p.body), [{ ok: false, note: "already running" }]);
   assert.equal(r.rc, 0, r.err);
+});
+
+const once = (reqs: unknown[]) => () => {
+  const r = reqs;
+  reqs = [];
+  return r;
+};
+
+test("v3.75: sync asks for login requests; with no display it posts the manual step and starts nothing", async () => {
+  const c = await setup();
+  servePcAgents(c.hub, all, once([{ id: "lg-1", agent: "canvas", action: "login", label: "school2", state: "claimed" }]));
+  const r = await sync(c);
+  assert.ok(c.hub.requests.some((q) => q.method === "GET" && q.path === "/d/v1/pc-agents/sync?login=1"));
+  assert.ok(!c.calls().some((x) => x.startsWith("systemd-run")), c.calls().join("\n"));
+  assert.deepEqual(posts(c, /\/runs\/lg-1\/result$/).map((p) => p.body), [{ ok: false, note: "no display on this PC: run ops-pc canvas login school2 there by hand" }]);
+  assert.equal(r.rc, 0, r.err);
+});
+
+test("v3.75: with a display, sync starts the sign-in as a transient unit with the display and posts nothing", async () => {
+  const c = await setup();
+  c.env.FAKE_SYSTEMD_ENV = "PATH=/usr/bin\\nDISPLAY=:0\\nXAUTHORITY=/run/user/1000/xauth\\n";
+  servePcAgents(c.hub, all, once([{ id: "lg-2", agent: "canvas", action: "login", label: "school2", state: "claimed" }]));
+  const r = await sync(c);
+  const run = c.calls().find((x) => x.startsWith("systemd-run"));
+  assert.ok(run, c.calls().join("\n"));
+  assert.match(run, /^systemd-run --user --collect --unit ops-pc-canvas-login-school2 --setenv DISPLAY=:0 --setenv XAUTHORITY=\/run\/user\/1000\/xauth -- \S+\/bin\/ops-pc canvas login school2 --request lg-2$/);
+  assert.ok(!c.calls().some((x) => x.includes("start --no-block")), "a login started a timer run");
+  assert.deepEqual(posts(c, /\/runs\/lg-2\/result$/), []);
+  assert.equal(r.rc, 0, r.err);
+});
+
+test("v3.75: a sign-in already open, a failed start and a bad label each post ok false", async () => {
+  const c = await setup();
+  c.env.FAKE_SYSTEMD_ENV = "WAYLAND_DISPLAY=wayland-0\\n";
+  c.env.FAKE_SERVICE_STATE = "active";
+  servePcAgents(c.hub, all, once([{ id: "lg-3", agent: "canvas", action: "login", label: "school", state: "claimed" }]));
+  await sync(c);
+  assert.deepEqual(posts(c, /\/runs\/lg-3\/result$/).map((p) => p.body), [{ ok: false, note: "a sign-in for school is already open" }]);
+  assert.ok(!c.calls().some((x) => x.startsWith("systemd-run")));
+
+  c.env.FAKE_SERVICE_STATE = "inactive";
+  c.env.FAKE_SYSTEMD_RUN_RC = "1";
+  servePcAgents(c.hub, all, once([{ id: "lg-4", agent: "canvas", action: "login", label: "school", state: "claimed" }, { id: "lg-5", agent: "canvas", action: "login", label: "../x y", state: "claimed" }]));
+  await sync(c);
+  assert.equal((posts(c, /\/runs\/lg-4\/result$/)[0].body as { ok: boolean }).ok, false);
+  assert.equal((posts(c, /\/runs\/lg-5\/result$/)[0].body as { ok: boolean }).ok, false);
+  assert.ok(!c.calls().some((x) => x.includes("x y")), "a bad label reached systemd-run");
 });
 
 test("step 7: a version with a secret is refused without echoing it and not applied", async () => {

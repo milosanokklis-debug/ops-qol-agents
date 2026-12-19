@@ -88,7 +88,7 @@ export async function startFakeHub(device: { id: string; publicKey: string }): P
 export function servePcAgents(hub: FakeHub, agents: () => Record<string, unknown>[], runRequests: () => unknown[] = () => []): void {
   const prev = hub.route;
   hub.route = (method, path, body) => {
-    const m = /^\/d\/v1\/pc-agents\/sync(?:\?agent=([a-z]+))?$/.exec(path);
+    const m = /^\/d\/v1\/pc-agents\/sync(?:\?agent=([a-z]+)|\?login=1)?$/.exec(path);
     if (method === "GET" && m) {
       const all = agents().map((a) => ({ device_id: "dev-1", changed_by: "person:owner@example.test", changed_at: "2026-12-01T00:00:00.000Z", note: null, ...a }));
       return [200, { agents: m[1] ? all.filter((a) => (a as { agent?: unknown }).agent === m[1]) : all, run_requests: m[1] ? [] : runRequests() }];

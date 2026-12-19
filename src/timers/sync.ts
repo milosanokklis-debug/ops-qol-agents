@@ -1,7 +1,8 @@
 // `ops-pc sync` (contract v3.73), every minute from ops-pc-sync.timer: seeds the hub with the defaults for feeds it has
 // no settings for, applies a changed version (validated again, cached, that feed's timer re-rendered, enabled or
-// disabled), starts the run requests the hub hands over, and reports each timer's state. A hub before v3.73 answers
+// disabled), starts the run requests the hub hands over (v3.75: also Canvas sign-ins), and reports each timer's state. A hub before v3.73 answers
 // 404: nothing changes and the timers keep today's schedule.
+import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Io } from "../common/io.ts";
@@ -9,7 +10,8 @@ import { paths } from "../common/paths.ts";
 import { openStore, type Store } from "../common/store.ts";
 import { signedFetch } from "../common/report.ts";
 import { AGENTS, defaultsFor, validateAgent, writeCache, type AgentName } from "../common/agent-settings.ts";
-import { systemctl, timerUnit, unitDir } from "./timers.ts";
+import { validLabel } from "../email/mailboxes.ts";
+import { BIN, systemctl, timerUnit, unitDir } from "./timers.ts";
 
 const STATE = "sync";
 const TIMEOUT_MS = 10_000;
@@ -54,7 +56,7 @@ function writeTimer(io: Io, agent: AgentName, schedule: Parameters<typeof timerU
 export async function syncCommand(io: Io): Promise<number> {
   let r: Response | null;
   try {
-    r = await hub(io, "GET", "/d/v1/pc-agents/sync", null);
+    r = await hub(io, "GET", "/d/v1/pc-agents/sync?login=1", null);
   } catch (e) {
     io.err(`sync: hub unreachable (${(e as Error).name})`);
     return 1;
@@ -94,7 +96,7 @@ export async function syncCommand(io: Io): Promise<number> {
     }
     const changed = applyVersions(io, store, rows);
     failed ||= changed.failed;
-    for (const q of requests) failed = !(await startRun(io, q)) || failed;
+    for (const q of requests) failed = !(await (q?.action === "login" ? startLogin(io, q) : startRun(io, q))) || failed;
     failed = !(await reportStatus(io, store, changed.agents.length > 0)) || failed;
     return failed ? 1 : 0;
   } finally {
@@ -162,6 +164,29 @@ async function startRun(io: Io, q: Record<string, unknown>): Promise<boolean> {
   io.out(`sync: run now ${q.agent}: ${r.ok ? "started" : "start failed"}`);
   const posted = await postJson(io, path, { ok: r.ok, note: r.ok ? "started" : "systemctl start failed" });
   return r.ok && posted;
+}
+
+/** Opens the headed Canvas sign-in window for a claimed login request in a transient unit; the login posts its own
+ * outcome. Posts ok false itself only when it cannot start one. */
+async function startLogin(io: Io, q: Record<string, unknown>): Promise<boolean> {
+  const id = typeof q?.id === "string" ? q.id : "";
+  if (!id) return false;
+  const path = `/d/v1/pc-agents/runs/${encodeURIComponent(id)}/result`;
+  if (typeof q.label !== "string" || !validLabel(q.label)) return postJson(io, path, { ok: false, note: "bad Canvas account label" });
+  const label = q.label;
+  const display = systemctl(io.env, ["show-environment"]).out.split("\n").filter((l) => /^(DISPLAY|WAYLAND_DISPLAY|XAUTHORITY)=./.test(l));
+  if (!display.some((l) => !l.startsWith("XAUTHORITY="))) {
+    io.out(`sync: canvas login ${label}: no display in the user session`);
+    return postJson(io, path, { ok: false, note: `no display on this PC: run ops-pc canvas login ${label} there by hand` });
+  }
+  const unit = `ops-pc-canvas-login-${label}`;
+  const state = systemctl(io.env, ["show", "-p", "ActiveState", "--value", `${unit}.service`]).out;
+  if (state === "active" || state === "activating") return postJson(io, path, { ok: false, note: `a sign-in for ${label} is already open` });
+  const r = spawnSync("systemd-run", ["--user", "--collect", "--unit", unit, ...display.flatMap((l) => ["--setenv", l]), "--", BIN, "canvas", "login", label, "--request", id],
+    { env: io.env as NodeJS.ProcessEnv, encoding: "utf8" });
+  const ok = !r.error && r.status === 0;
+  io.out(`sync: canvas login ${label}: ${ok ? "window started" : "start failed"}`);
+  return ok || postJson(io, path, { ok: false, note: "systemd-run could not start the sign-in" });
 }
 
 /** Reports each timer when something was applied, or every 30 minutes. */
