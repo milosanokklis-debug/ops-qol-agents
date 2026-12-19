@@ -91,7 +91,7 @@ export function servePcAgents(hub: FakeHub, agents: () => Record<string, unknown
     const m = /^\/d\/v1\/pc-agents\/sync(?:\?agent=([a-z]+))?$/.exec(path);
     if (method === "GET" && m) {
       const all = agents().map((a) => ({ device_id: "dev-1", changed_by: "person:owner@example.test", changed_at: "2026-12-01T00:00:00.000Z", note: null, ...a }));
-      return [200, { agents: m[1] ? all.filter((a) => a.agent === m[1]) : all, run_requests: m[1] ? [] : runRequests() }];
+      return [200, { agents: m[1] ? all.filter((a) => (a as { agent?: unknown }).agent === m[1]) : all, run_requests: m[1] ? [] : runRequests() }];
     }
     return prev(method, path, body);
   };
