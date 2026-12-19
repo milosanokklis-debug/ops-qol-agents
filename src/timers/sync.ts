@@ -147,12 +147,17 @@ function applyVersions(io: Io, store: Store, rows: Record<string, unknown>[]): {
   return { agents, failed };
 }
 
-/** Starts a claimed run request without waiting for the run, and tells the hub. */
+/** Starts a claimed run request without waiting for the run (not while the service runs), and tells the hub. */
 async function startRun(io: Io, q: Record<string, unknown>): Promise<boolean> {
   const id = typeof q?.id === "string" ? q.id : "";
   if (!id) return false;
   const path = `/d/v1/pc-agents/runs/${encodeURIComponent(id)}/result`;
   if (!isAgent(q.agent)) return postJson(io, path, { ok: false, note: "unknown agent" });
+  const state = systemctl(io.env, ["show", "-p", "ActiveState", "--value", `ops-pc-${q.agent}.service`]).out;
+  if (state === "active" || state === "activating") {
+    io.out(`sync: run now ${q.agent}: already running`);
+    return postJson(io, path, { ok: false, note: "already running" });
+  }
   const r = systemctl(io.env, ["start", "--no-block", `ops-pc-${q.agent}.service`]);
   io.out(`sync: run now ${q.agent}: ${r.ok ? "started" : "start failed"}`);
   const posted = await postJson(io, path, { ok: r.ok, note: r.ok ? "started" : "systemctl start failed" });
