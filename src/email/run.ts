@@ -6,6 +6,7 @@ import type { Io } from "../common/io.ts";
 import { paths, type Env } from "../common/paths.ts";
 import { openStore, type Store } from "../common/store.ts";
 import { sendFeedHealth } from "../common/report.ts";
+import { sendConnections } from "../common/connections.ts";
 import { deliver } from "../common/deliver.ts";
 import { deliverSends } from "../common/sends.ts";
 import { accessToken, SignInAgainError, TokenError } from "./oauth.ts";
@@ -120,7 +121,14 @@ function failure(e: unknown): string {
   return ours ? (e as Error).message : `mailbox run failed (${(e as Error)?.name ?? "error"})`;
 }
 
+/** Runs every mailbox, then refreshes the hub's connection rows (best effort). */
 export async function emailRun(args: string[], io: Io): Promise<number> {
+  const rc = await runMailboxes(args, io);
+  if (!args.includes("--print")) await sendConnections(io.env);
+  return rc;
+}
+
+async function runMailboxes(args: string[], io: Io): Promise<number> {
   const print = args.includes("--print");
   const mailboxes = listMailboxes(io.env);
   if (mailboxes.length === 0) {

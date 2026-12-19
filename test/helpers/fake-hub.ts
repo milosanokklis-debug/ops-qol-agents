@@ -1,6 +1,6 @@
 // A fake ops-hub: verifies device signatures like the real hub and records upserts by source and source_id.
 // v2: every verified request is logged in `requests`; `route` answers any other path (proposals, progress, quick...).
-// v3: telemetry (POST /d/v1/runs and /d/v1/feeds/health) goes to `reports` instead, answered with `reportStatus`.
+// v3: telemetry (POST /d/v1/runs, /d/v1/feeds/health and /d/v1/connections) goes to `reports` instead, answered with `reportStatus`.
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { canonicalString, verifySignature, type TaskInput } from "@ops-hub/client";
@@ -19,7 +19,7 @@ export interface FakeHub {
   requests: { method: string; path: string; body: unknown }[];
   /** Answers a non-upsert request: return [status, body], or null for 404. */
   route: (method: string, path: string, body: unknown) => [number, unknown] | null;
-  /** Every verified telemetry post (runs, feed health): path and parsed body. Not in `requests`. */
+  /** Every verified telemetry post (runs, feed health, connections): path and parsed body. Not in `requests`. */
   reports: { path: string; body: unknown }[];
   /** The status telemetry posts get (default 201). */
   reportStatus: number;
@@ -57,7 +57,7 @@ export async function startFakeHub(device: { id: string; publicKey: string }): P
       hub.refused++;
       return send(401, { error: "unauthorized", detail: "bad proof" });
     }
-    if (req.method === "POST" && (req.url === "/d/v1/runs" || req.url === "/d/v1/feeds/health")) {
+    if (req.method === "POST" && (req.url === "/d/v1/runs" || req.url === "/d/v1/feeds/health" || req.url === "/d/v1/connections")) {
       hub.reports.push({ path: req.url, body: JSON.parse(body) });
       return send(hub.reportStatus, {});
     }

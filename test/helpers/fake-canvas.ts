@@ -16,8 +16,8 @@ export interface FakeCanvas {
   url: string;
   /** Every request the server saw: "METHOD /path?query". */
   requests: string[];
-  /** "signed-in" | "login" (redirect to /login/canvas) | "off-host" (redirect to an SSO host) */
-  mode: "signed-in" | "login" | "off-host";
+  /** "signed-in" | "login" (redirect to /login/canvas) | "off-host" (redirect to an SSO host) | "cookie" (signed in only with a _normandy_session cookie) */
+  mode: "signed-in" | "login" | "off-host" | "cookie";
   /** How "/" loads its courses: GET dashboard_cards (default) or a GraphQL GetUserCourseStatistics query. */
   dashboard: "cards" | "graphql";
   /** This many dashboard loads fail: dashboard_cards answers failStatus, the GraphQL dashboard answers 200 with errors. */
@@ -100,8 +100,9 @@ export async function startFakeCanvas(data: FakeCanvasData = { cards: [], groups
       return html("<!doctype html><p>me</p>");
     }
     if (p === "/sso") return html("<!doctype html><html><body><p>Single sign-on</p></body></html>");
-    if (fc.mode !== "signed-in" && !p.startsWith("/sw")) {
-      const to = fc.mode === "login" ? "/login/canvas" : fc.url.replace("127.0.0.1", "localhost") + "/sso";
+    const signedIn = fc.mode === "signed-in" || (fc.mode === "cookie" && String(req.headers.cookie ?? "").includes("_normandy_session="));
+    if (!signedIn && !p.startsWith("/sw")) {
+      const to = fc.mode !== "off-host" ? "/login/canvas" : fc.url.replace("127.0.0.1", "localhost") + "/sso";
       res.writeHead(302, { location: to });
       return res.end();
     }

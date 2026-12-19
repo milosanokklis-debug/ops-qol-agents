@@ -1,4 +1,5 @@
-// Best-effort reports to the hub: each claude run (POST /d/v1/runs) and each feed's health (POST /d/v1/feeds/health).
+// Best-effort reports to the hub: each claude run (POST /d/v1/runs), each feed's health (POST /d/v1/feeds/health) and
+// the personal agents' connections (POST /d/v1/connections, source ops-pc).
 // A report never throws, never retries and waits at most 5 s; a failure is one stderr line without any body.
 // The vendored client 0.2.0 has no call for these routes, so the request is signed here like its deviceClient does.
 import { importPrivateKey, signRequest } from "@ops-hub/client";
@@ -6,7 +7,7 @@ import type { Env } from "./paths.ts";
 import type { Store } from "./store.ts";
 import { hubSettings, loadPrivateKey } from "./device.ts";
 
-export type Feed = "canvas" | "email" | `email.${string}` | "scholarships" | "concierge" | "slides";
+export type Feed = "canvas" | `canvas.${string}` | "email" | `email.${string}` | "scholarships" | "concierge" | "slides";
 
 export interface RunReport {
   started_at: string;
@@ -31,7 +32,7 @@ export interface FeedHealth {
 
 const TIMEOUT_MS = 5000;
 
-async function post(env: Env, feed: Feed, path: string, body: object, f: typeof fetch): Promise<void> {
+async function post(env: Env, feed: Feed | "connections", path: string, body: object, f: typeof fetch): Promise<void> {
   try {
     const { url, deviceId } = hubSettings(env);
     if (!deviceId) return;
@@ -67,4 +68,9 @@ export async function sendFeedHealth(store: Store, feed: Feed, env: Env, run: { 
   }
   const get = (k: string) => store.getState(feed, `health:${k}`) ?? undefined;
   await reportFeedHealth(env, feed, { last_success_at: get("last_success_at"), last_error_at: get("last_error_at"), last_error: get("last_error"), items: run.items });
+}
+
+/** Replaces this device's ops-pc rows on the hub (hub v3.71); opsctl's rows of the same device stay. */
+export function reportConnections(env: Env, connections: object[], f: typeof fetch = fetch): Promise<void> {
+  return post(env, "connections", "/d/v1/connections", { source: "ops-pc", connections }, f);
 }
