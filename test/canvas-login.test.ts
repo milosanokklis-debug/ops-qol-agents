@@ -72,3 +72,10 @@ test("v3.74: login --request whose Chrome cannot start posts ok false, so the re
   assert.equal(r.rc, 1);
   assert.deepEqual(results(hub, "r4"), [{ ok: false, note: "could not open Chrome on this PC" }]);
 });
+
+test("v3.74: login --request whose Canvas page does not load posts ok false and closes Chrome", async () => {
+  const { hub, env } = await setup("http://127.0.0.1:1");
+  const r = await login(env, "school", "--request", "r5", "--timeout-min", "0.05");
+  assert.equal(r.rc, 1);
+  assert.deepEqual(results(hub, "r5"), [{ ok: false, note: "could not load Canvas on this PC" }]);
+});
