@@ -1,0 +1,2 @@
+# fake GitLab token shape in the secret refusal test of job f7a7dadf; not a secret
+163988dc05254b9e7c89c7ceba89dca9ddb384d4:test/agent-settings-secrets.test.ts:gitlab-pat:7
