@@ -83,3 +83,19 @@ test("a run over default and uni reports feed health canvas and canvas.uni; a si
   assert.match(out, /default/);
   assert.match(out, /uni .*signed out/);
 });
+
+test("an unknown error on default still runs uni and refreshes the hub's connections, then fails the run", async () => {
+  const t = testEnv();
+  await main(["device", "init"], captureIo(t.env));
+  const hub = await startFakeHub({ id: "dev-1", publicKey: await publicKeyOf(loadPrivateKey(t.env)!) });
+  hubs.push(hub);
+  setDevice(t.env, "dev-1", hub.url);
+  const env = { ...t.env, OPS_PC_CANVAS_URL: "notaurl", OPS_PC_BROWSER_CHANNEL: readerChannel(), OPS_PC_CANVAS_RETRY_BASE_MS: "0" };
+  saveCanvasAccount(env, "uni");
+  const io = captureIo(env);
+  assert.notEqual(await main(["canvas", "run"], io), 0);
+  assert.ok(io.errors.some((l) => /^uni: Canvas read failed/.test(l)), io.errors.join("\n"));
+  const feeds = hub.reports.filter((r) => r.path === "/d/v1/feeds/health").map((r) => (r.body as { feed: string }).feed);
+  assert.deepEqual(feeds.sort(), ["canvas", "canvas.uni"]);
+  assert.equal(hub.reports.filter((r) => r.path === "/d/v1/connections").length, 1);
+});

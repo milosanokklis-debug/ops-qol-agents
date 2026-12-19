@@ -9,7 +9,7 @@ import { loadPrivateKey, publicKeyOf, setDevice } from "../src/common/device.ts"
 import { paths } from "../src/common/paths.ts";
 import { openStore } from "../src/common/store.ts";
 import { secretStore } from "../src/common/secrets.ts";
-import { canvasSettings, saveCanvasAccount } from "../src/canvas/settings.ts";
+import { canvasAccountsFile, canvasSettings, saveCanvasAccount } from "../src/canvas/settings.ts";
 import { saveMailbox } from "../src/email/mailboxes.ts";
 import { startFakeHub, type FakeHub } from "./helpers/fake-hub.ts";
 import { testEnv, captureIo } from "./helpers/env.ts";
@@ -85,4 +85,13 @@ test("--report sends one signed POST /d/v1/connections with source ops-pc; a hub
     process.stderr.write = write;
   }
   assert.deepEqual(lines.filter((l) => /connections/.test(l)).length, 1);
+});
+
+test("--report with a damaged canvas-accounts.json still exits 0 with one stderr line and sends nothing", async () => {
+  const { env, hub } = await setup();
+  writeFileSync(canvasAccountsFile(env), "{not json");
+  const r = await run(env, "--report");
+  assert.equal(r.rc, 0);
+  assert.match(r.err, /canvas-accounts\.json/);
+  assert.equal(hub.reports.filter((x) => x.path === "/d/v1/connections").length, 0);
 });
