@@ -83,3 +83,16 @@ export async function startFakeHub(device: { id: string; publicKey: string }): P
   hub.close = () => new Promise<void>((r) => { server.closeAllConnections(); server.close(() => r()); });
   return hub;
 }
+
+/** v3.72: answers GET /d/v1/pc-agents/sync (and ?agent=) with the current versions `agents()` gives; other paths as before. */
+export function servePcAgents(hub: FakeHub, agents: () => Record<string, unknown>[], runRequests: () => unknown[] = () => []): void {
+  const prev = hub.route;
+  hub.route = (method, path, body) => {
+    const m = /^\/d\/v1\/pc-agents\/sync(?:\?agent=([a-z]+))?$/.exec(path);
+    if (method === "GET" && m) {
+      const all = agents().map((a) => ({ device_id: "dev-1", changed_by: "person:owner@example.test", changed_at: "2026-12-01T00:00:00.000Z", note: null, ...a }));
+      return [200, { agents: m[1] ? all.filter((a) => a.agent === m[1]) : all, run_requests: m[1] ? [] : runRequests() }];
+    }
+    return prev(method, path, body);
+  };
+}
