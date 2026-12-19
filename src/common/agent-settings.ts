@@ -131,17 +131,21 @@ const SCHEMAS: Record<AgentName, Record<string, Field>> = {
 };
 
 const SECRET_KEY = /token|password|secret|cookie|refresh|api_?key/i;
-const SECRET_VALUE = /\bya29\.|\bgh[po]_|\bsk-|\bxox[a-z]?-|-----BEGIN|\beyJ[\w-]+\.[\w-]+\.[\w-]+|(?=[A-Za-z0-9+=]*\d)[A-Za-z0-9+=]{32,}/;
+// The hub's check (ops-hub src/pc-agents.ts): prefixes everywhere, the runs outside links.
+const SECRET_PREFIX = /\bya29\.|\bgh[pousr]_|\bgithub_pat_|\bglpat-|\bGOCSPX-|(?<![\w/])1\/\/0|\bAIza[\w-]{30}|\bsk-|\bxox[a-z]?-|-----BEGIN|\beyJ[\w-]+\.[\w-]+\.[\w-]+/;
+const SECRET_RUN = /(?=[A-Za-z0-9+=]*\d)[A-Za-z0-9+=]{32,}|(?=[\w+/=-]*\d)(?=[\w+/=-]*[a-z])(?=[\w+/=-]*[A-Z])[\w+/=-]{32,}/;
+const LINK = /\bhttps?:\/\/\S+/g;
+const looksSecret = (v: string, link: boolean) => SECRET_PREFIX.test(v) || (!link && SECRET_RUN.test(v.replace(LINK, " ")));
 
-function text(v: unknown, field: string, max: number, empty: boolean): string {
+function text(v: unknown, field: string, max: number, empty: boolean, link = false): string {
   if (typeof v !== "string" || (!empty && v.length === 0)) throw new SettingsError(field, "must be a non-empty string");
   if (v.length > max) throw new SettingsError(field, `is longer than ${max} characters`);
-  if (SECRET_VALUE.test(v)) throw new SettingsError(field, "looks like a credential");
+  if (looksSecret(v, link)) throw new SettingsError(field, "looks like a credential");
   return v;
 }
 
 function https(v: unknown, field: string): string {
-  const s = text(v, field, 200, false);
+  const s = text(v, field, 200, false, true);
   const u = URL.canParse(s) ? new URL(s) : null;
   if (!u || u.protocol !== "https:" || u.username || u.password) throw new SettingsError(field, "must be an https link");
   return s;
