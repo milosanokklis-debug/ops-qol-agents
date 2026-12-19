@@ -80,7 +80,13 @@ export async function connectionsCommand(args: string[], io: Io): Promise<number
     io.err("usage: ops-pc connections [--json] [--report]");
     return 2;
   }
-  const items = personalConnections(io.env);
+  let items: PersonalConnection[];
+  try {
+    items = personalConnections(io.env);
+  } catch (e) {
+    io.err(`ops-pc connections: ${(e as Error).message}`);
+    return args.includes("--report") ? 0 : 1;
+  }
   if (args.includes("--json")) io.out(JSON.stringify(items, null, 2));
   else for (const i of items) io.out(`${i.name.padEnd(24)} ${i.state.padEnd(10)} ${i.account}${i.last_error ? `  ${i.last_error}` : ""}`);
   if (args.includes("--report")) await reportConnections(io.env, items, io.fetch);

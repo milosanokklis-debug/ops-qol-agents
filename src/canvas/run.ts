@@ -143,12 +143,20 @@ export async function canvasRun(args: string[], io: Io): Promise<number> {
   const print = args.includes("--print");
   const store = print ? null : openStore(paths(io.env).dbFile);
   let rc = 0;
+  let unknown: unknown = null;
   try {
-    for (const label of listCanvasAccounts(io.env)) rc = Math.max(rc, await runLabel(label, store, io));
+    for (const label of listCanvasAccounts(io.env)) {
+      try {
+        rc = Math.max(rc, await runLabel(label, store, io));
+      } catch (e) {
+        unknown ??= e;
+      }
+    }
   } finally {
     store?.close();
   }
   if (!print) await sendConnections(io.env);
+  if (unknown) throw unknown;
   return rc;
 }
 
