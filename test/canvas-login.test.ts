@@ -65,3 +65,10 @@ test("v3.74: a bad --timeout-min is a usage error and opens nothing", async () =
   assert.equal(r.rc, 2);
   assert.deepEqual(results(hub, "r3"), []);
 });
+
+test("v3.74: login --request whose Chrome cannot start posts ok false, so the request does not stay claimed", async () => {
+  const { hub, env } = await setup(fc.url);
+  const r = await login({ ...env, OPS_PC_BROWSER_CHANNEL: "no-such-channel" }, "school", "--request", "r4", "--timeout-min", "0.05");
+  assert.equal(r.rc, 1);
+  assert.deepEqual(results(hub, "r4"), [{ ok: false, note: "could not open Chrome on this PC" }]);
+});
