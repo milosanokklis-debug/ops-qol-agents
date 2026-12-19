@@ -27,7 +27,8 @@ import {
   type Lane,
 } from "../common/device.ts";
 import { DEFAULT_PORT } from "../concierge/server.ts";
-import { lit, REPO, serviceLines, systemctl, unitDir, units, type Unit } from "../timers/timers.ts";
+import { appliedSettings, lit, REPO, serviceLines, SYNC_TIMER, systemctl, unitDir, units, type Unit } from "../timers/timers.ts";
+import type { AgentName } from "../common/agent-settings.ts";
 
 const USAGE = "usage: ops-pc setup --lane personal|work [--user-only] [--port <n>] [--dry-run]";
 /** Your Cloudflare zone: set OPS_PC_DOMAIN to it before the first setup (a saved concierge_host is never changed). */
@@ -284,14 +285,21 @@ class Setup {
     return systemctl(this.env, ["is-enabled", unit]).out.trim() === "enabled";
   }
 
-  /** The feed timers (Canvas 05:30, email 06:00 and 12:00, scout Mondays 07:00), this user's systemd --user. */
+  /** The feed timers on their applied schedules (the settings cache, else the defaults), this user's systemd --user. */
   timers() {
-    const us = units(this.env);
-    this.writeUnits("timers", us);
-    for (const u of us.filter((x) => x.name.endsWith(".timer"))) {
-      if (this.enabled(u.name)) this.say("timers", `ok: ${u.name} enabled`);
-      else this.change("timers", ["enable", "--now", u.name]);
+    const applied = appliedSettings(this.io);
+    this.writeUnits("timers", units(this.env, applied));
+    for (const feed of Object.keys(applied) as AgentName[]) {
+      const name = `ops-pc-${feed}.timer`;
+      const on = this.enabled(name);
+      if (applied[feed].paused) {
+        if (on) this.change("timers", ["disable", "--now", name]);
+        else this.say("timers", `ok: ${name} paused`);
+      } else if (on) this.say("timers", `ok: ${name} enabled`);
+      else this.change("timers", ["enable", "--now", name]);
     }
+    if (this.enabled(SYNC_TIMER)) this.say("timers", `ok: ${SYNC_TIMER} enabled`);
+    else this.change("timers", ["enable", "--now", SYNC_TIMER]);
   }
 
   /** The concierge's unit, its settings file (team and AUD, not secrets) and, once both are set, the service. */

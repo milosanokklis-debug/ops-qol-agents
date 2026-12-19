@@ -4,13 +4,14 @@ import { launchProfile, openReader, saveSession, shape, SIGN_IN_FORM, type Colle
 import { isSignInPage, SignInError } from "./signin.ts";
 import { canvasSettings, DEFAULT_LABEL, saveCanvasAccount } from "./settings.ts";
 import { canvasRun, canvasStatus } from "./run.ts";
+import { loadSettings } from "../common/agent-settings.ts";
 
 export async function canvasCommand(args: string[], io: Io): Promise<number> {
   const [cmd, arg] = args;
   const label = (cmd === "login" || cmd === "probe") && arg ? arg : DEFAULT_LABEL;
   let s: ReturnType<typeof canvasSettings>;
   try {
-    s = canvasSettings(io.env, label);
+    s = canvasSettings(io.env, label, (await loadSettings("canvas", io, false)).settings.canvas_url);
   } catch (e) {
     io.err((e as Error).message);
     return 2;

@@ -4,6 +4,8 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "n
 import { join, resolve } from "node:path";
 import { main } from "../src/cli.ts";
 import { testEnv, captureIo } from "./helpers/env.ts";
+import { onCalendar, timerUnits } from "../src/timers/timers.ts";
+import { defaultsFor, writeCache } from "../src/common/agent-settings.ts";
 
 const REPO = resolve(import.meta.dirname, "..");
 const run = async (env: Record<string, string | undefined>, ...args: string[]) => {
@@ -75,6 +77,62 @@ test("AC-3.2 timers install writes the units and enables each timer with systemc
     "--user enable --now ops-pc-canvas.timer",
     "--user enable --now ops-pc-email.timer",
     "--user enable --now ops-pc-scholarships.timer",
+    "--user enable --now ops-pc-sync.timer",
   ]);
   assert.match(r.out, /enable-linger/);
+});
+
+// Step 6: timers render from the agent settings (contract v3.73).
+const fakeSystemctl = (root: string) => {
+  const bin = join(root, "sysbin");
+  mkdirSync(bin, { recursive: true });
+  const log = join(root, "systemctl.log");
+  writeFileSync(join(bin, "systemctl"), `#!/usr/bin/env bash\necho "$*" >> ${log}\n`);
+  chmodSync(join(bin, "systemctl"), 0o755);
+  return { bin, calls: () => (existsSync(log) ? readFileSync(log, "utf8").trim().split("\n") : []) };
+};
+
+test("step 6: today's defaults render today's units byte for byte", () => {
+  const t = testEnv();
+  const today = (feed: string, cal: string[]) => [
+    "[Unit]", `Description=ops-pc ${feed} feed schedule`, "", "[Timer]", ...cal.map((c) => `OnCalendar=${c}`), "Persistent=true", "", "[Install]", "WantedBy=timers.target", "",
+  ].join("\n");
+  const u = new Map(timerUnits(t.env).map((x) => [x.name, x.text]));
+  assert.equal(u.get("ops-pc-canvas.timer"), today("canvas", ["*-*-* 05:30:00"]));
+  assert.equal(u.get("ops-pc-email.timer"), today("email", ["*-*-* 06:00:00", "*-*-* 12:00:00"]));
+  assert.equal(u.get("ops-pc-scholarships.timer"), today("scholarships", ["Mon *-*-* 07:00:00"]));
+});
+
+test("step 6: a schedule renders OnCalendar from its days and times; a bad one is refused", () => {
+  assert.deepEqual(onCalendar({ days: ["mon", "wed"], times: ["07:15"] }), ["Mon,Wed *-*-* 07:15:00"]);
+  assert.deepEqual(onCalendar({ days: [], times: ["06:00", "18:30"] }), ["*-*-* 06:00:00", "*-*-* 18:30:00"]);
+  assert.throws(() => onCalendar({ days: [], times: ["06:00\nExecStart=x"] }), /schedule\.times\[0\]/);
+  assert.throws(() => onCalendar({ days: ["mon\n"], times: ["06:00"] }), /schedule\.days\[0\]/);
+});
+
+test("step 6: install uses the cached schedule; a paused agent's timer is disabled, not deleted", async () => {
+  const t = testEnv();
+  const sys = fakeSystemctl(t.root);
+  const env = { ...t.env, PATH: `${sys.bin}:${t.env.PATH}` };
+  writeCache(env, "email", { ...defaultsFor("email"), version: 2, schedule: { days: ["mon", "wed"], times: ["07:15"] } });
+  writeCache(env, "scholarships", { ...defaultsFor("scholarships"), version: 3, paused: true });
+  const r = await run(env, "install");
+  assert.equal(r.rc, 0, r.err);
+  const dir = join(t.env.HOME!, ".config", "systemd", "user");
+  assert.match(readFileSync(join(dir, "ops-pc-email.timer"), "utf8"), /^OnCalendar=Mon,Wed \*-\*-\* 07:15:00$/m);
+  assert.ok(existsSync(join(dir, "ops-pc-scholarships.timer")), "the paused timer was deleted");
+  assert.ok(sys.calls().includes("--user disable --now ops-pc-scholarships.timer"), sys.calls().join("\n"));
+  assert.ok(!sys.calls().includes("--user enable --now ops-pc-scholarships.timer"));
+  assert.ok(sys.calls().includes("--user enable --now ops-pc-email.timer"));
+});
+
+test("step 7: install adds the minute sync timer, with no catch-up after boot", async () => {
+  const t = testEnv();
+  const u = units((await run(t.env, "install", "--print")).out);
+  assert.ok(u.get("ops-pc-sync.service")!.includes(`ExecStart=${join(REPO, "bin", "ops-pc")} sync`), u.get("ops-pc-sync.service"));
+  assert.match(u.get("ops-pc-sync.service")!, /Type=oneshot/);
+  const timer = u.get("ops-pc-sync.timer")!;
+  assert.deepEqual(timer.match(/^OnCalendar=.*$/gm), ["OnCalendar=*-*-* *:*:00"]);
+  assert.doesNotMatch(timer, /Persistent/);
+  assert.match(timer, /WantedBy=timers.target/);
 });

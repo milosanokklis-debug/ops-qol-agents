@@ -12,6 +12,7 @@ import { openReader, type CollectedJson } from "./browser.ts";
 import { checkCounts, mapCourse, parseCourses } from "./parse.ts";
 import { SignInError } from "./signin.ts";
 import { canvasSettings, DEFAULT_LABEL, listCanvasAccounts } from "./settings.ts";
+import { contextBlock, loadSettings, type Loaded } from "../common/agent-settings.ts";
 import { checkSignedIn } from "./cli.ts";
 import { reportFailure, reportRecovered, reportSignedOut } from "./health.ts";
 import { classify, TransientError } from "./errors.ts";
@@ -28,8 +29,8 @@ export interface ReadResult {
 }
 
 /** Opens the dashboard and each course's assignment list of one account label; maps what the pages loaded. */
-export async function readCanvas(env: Env, label = DEFAULT_LABEL): Promise<ReadResult> {
-  const s = canvasSettings(env, label);
+export async function readCanvas(env: Env, label = DEFAULT_LABEL, canvasUrl?: string): Promise<ReadResult> {
+  const s = canvasSettings(env, label, canvasUrl);
   const r = await openReader({ ...s, headless: true });
   try {
     await r.page.goto(s.canvasUrl + "/");
@@ -92,7 +93,7 @@ const ESTIMATE_SCHEMA = {
  * Fills estimate_min from the cache (store state, per source_id); asks the model once for the rest.
  * The model sees only each assignment's submission types and points. A failed call leaves new ones null.
  */
-async function estimate(tasks: TaskInput[], store: Store, env: Env): Promise<void> {
+async function estimate(tasks: TaskInput[], store: Store, env: Env, notes: string): Promise<void> {
   const missing: TaskInput[] = [];
   for (const t of tasks) {
     const cached = store.getState(AGENT, `estimate:${t.source_id}`);
@@ -109,7 +110,7 @@ async function estimate(tasks: TaskInput[], store: Store, env: Env): Promise<voi
         feed: "canvas",
         prompt:
           "Estimate how many minutes a college student needs for each assignment, from its submission types and points only. " +
-          "Use null when unsure. Reply with one entry per id.\n" + JSON.stringify(items),
+          "Use null when unsure. Reply with one entry per id.\n" + JSON.stringify(items) + contextBlock(notes),
         schema: ESTIMATE_SCHEMA,
         validate: (o) => {
           const list = (o as { estimates?: unknown }).estimates;
@@ -141,13 +142,14 @@ async function estimate(tasks: TaskInput[], store: Store, env: Env): Promise<voi
 /** Runs every account label in turn; the exit code is the worst of them. Then refreshes the hub's connection rows. */
 export async function canvasRun(args: string[], io: Io): Promise<number> {
   const print = args.includes("--print");
+  const loaded = await loadSettings(AGENT, io, !print);
   const store = print ? null : openStore(paths(io.env).dbFile);
   let rc = 0;
   let unknown: unknown = null;
   try {
     for (const label of listCanvasAccounts(io.env)) {
       try {
-        rc = Math.max(rc, await runLabel(label, store, io));
+        rc = Math.max(rc, await runLabel(label, store, io, loaded));
       } catch (e) {
         unknown ??= e;
       }
@@ -163,9 +165,9 @@ export async function canvasRun(args: string[], io: Io): Promise<number> {
 /** The runs table scope of a label: `canvas` for `default`, as before labels existed. */
 const scopeOf = (label: string) => (label === DEFAULT_LABEL ? AGENT : label);
 
-async function runLabel(label: string, store: Store | null, io: Io): Promise<number> {
+async function runLabel(label: string, store: Store | null, io: Io, loaded: Loaded<"canvas">): Promise<number> {
   const started = new Date().toISOString();
-  const s = canvasSettings(io.env, label);
+  const s = canvasSettings(io.env, label, loaded.settings.canvas_url);
   const scope = scopeOf(label);
   const login = label === DEFAULT_LABEL ? "ops-pc canvas login" : `ops-pc canvas login ${label}`;
   const hadSession = hadSavedSession(s.sessionFile);
@@ -173,7 +175,7 @@ async function runLabel(label: string, store: Store | null, io: Io): Promise<num
   let read: ReadResult;
   try {
     // At most 3 reads per run, each with a fresh reader; a failed attempt's results are dropped.
-    read = await withRetry(() => readCanvas(io.env, label), { attempts: 3, baseMs: Number.isFinite(base) && base >= 0 ? base : DEFAULT_RETRY_BASE_MS });
+    read = await withRetry(() => readCanvas(io.env, label, s.canvasUrl), { attempts: 3, baseMs: Number.isFinite(base) && base >= 0 ? base : DEFAULT_RETRY_BASE_MS });
   } catch (e) {
     const c = classify(e, { hadSession });
     const f = { ...c, text: c.text.replace("ops-pc canvas login", login), nextStep: c.nextStep.replace("ops-pc canvas login", login) };
@@ -186,7 +188,7 @@ async function runLabel(label: string, store: Store | null, io: Io): Promise<num
       if (!store) return 0;
       reportSignedOut(store, label, f);
       const d = await deliver(store, AGENT, io.env).catch(() => null);
-      store.recordRun({ agent: AGENT, scope, started_at: started, finished_at: new Date().toISOString(), seen: 0, delivered: d?.delivered ?? 0, error });
+      store.recordRun({ agent: AGENT, scope, started_at: started, finished_at: new Date().toISOString(), seen: 0, delivered: d?.delivered ?? 0, error, settings: loaded.source });
       await sendFeedHealth(store, s.feed, io.env, { error, items: 0 });
       return !d || d.error || d.pending > 0 ? 1 : 0;
     }
@@ -195,7 +197,7 @@ async function runLabel(label: string, store: Store | null, io: Io): Promise<num
     if (store) {
       reportFailure(store, label, f);
       const d = await deliver(store, AGENT, io.env).catch(() => null);
-      store.recordRun({ agent: AGENT, scope, started_at: started, finished_at: new Date().toISOString(), seen: 0, delivered: d?.delivered ?? 0, error });
+      store.recordRun({ agent: AGENT, scope, started_at: started, finished_at: new Date().toISOString(), seen: 0, delivered: d?.delivered ?? 0, error, settings: loaded.source });
       await sendFeedHealth(store, s.feed, io.env, { error, items: 0 });
     }
     if (f.cls === "unknown") throw e;
@@ -210,11 +212,11 @@ async function runLabel(label: string, store: Store | null, io: Io): Promise<num
     io.out(counts);
     return 0;
   }
-  await estimate(read.tasks, store, io.env);
+  await estimate(read.tasks, store, io.env, loaded.settings.context_notes);
   for (const t of read.tasks) store.queue(AGENT, t);
   reportRecovered(store, label);
   const d = await deliver(store, AGENT, io.env);
-  store.recordRun({ agent: AGENT, scope, started_at: started, finished_at: new Date().toISOString(), seen: read.tasks.length, delivered: d.delivered, error: d.error });
+  store.recordRun({ agent: AGENT, scope, started_at: started, finished_at: new Date().toISOString(), seen: read.tasks.length, delivered: d.delivered, error: d.error, settings: loaded.source });
   // Hub error details can echo a task's fields: keep only the part before the first colon.
   await sendFeedHealth(store, s.feed, io.env, { error: d.error && `delivery stopped: ${d.error.split(":")[0]}`, items: read.tasks.length });
   io.out(`${counts}; delivered ${d.delivered}, pending ${d.pending}`);

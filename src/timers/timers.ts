@@ -1,21 +1,24 @@
 // `ops-pc timers install [--print] | status`: systemd user timers so the feeds run unattended.
-// Owner schedule (2026-11-25): Canvas 05:30, email 06:00 and 12:00, scholarship scout Mondays 07:00, local time.
+// Each feed's schedule and pause flag come from its agent settings (the cache the runs and `ops-pc sync` write, else
+// the defaults: Canvas 05:30, email 06:00 and 12:00, scholarship scout Mondays 07:00, local time).
 // The feeds talk to the hub directly; nothing here depends on the Cloudflare tunnel.
 import { spawnSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type { Io } from "../common/io.ts";
 import type { Env } from "../common/paths.ts";
+import { AGENTS, defaultsFor, readCache, validateSchedule, type AgentName, type AgentVersion, type Schedule } from "../common/agent-settings.ts";
 
 export const REPO = resolve(import.meta.dirname, "..", "..");
 export const BIN = join(REPO, "bin", "ops-pc");
+export const SYNC_TIMER = "ops-pc-sync.timer";
 
-/** Each feed and its OnCalendar lines (systemd calendar syntax, local time unless OPS_PC_TZ is set). */
-export const SCHEDULE: Record<string, string[]> = {
-  canvas: ["*-*-* 05:30:00"],
-  email: ["*-*-* 06:00:00", "*-*-* 12:00:00"],
-  scholarships: ["Mon *-*-* 07:00:00"],
-};
+/** The OnCalendar values for a schedule (systemd calendar syntax), rendered only from validated parts. */
+export function onCalendar(s: Schedule): string[] {
+  const { days, times } = validateSchedule(s);
+  const dow = days.map((d) => d[0].toUpperCase() + d.slice(1)).join(",");
+  return times.map((t) => `${dow ? `${dow} ` : ""}*-*-* ${t}:00`);
+}
 
 export interface Unit {
   name: string;
@@ -39,10 +42,39 @@ export function serviceLines(env: Env, command: string): string[] {
   ];
 }
 
-export function units(env: Env): Unit[] {
+/** A feed's timer unit; local time unless OPS_PC_TZ is set. */
+export function timerUnit(env: Env, feed: AgentName, s: Schedule): Unit {
   const tz = env.OPS_PC_TZ ? ` ${env.OPS_PC_TZ}` : "";
+  return {
+    name: `ops-pc-${feed}.timer`,
+    text: [
+      "[Unit]",
+      `Description=ops-pc ${feed} feed schedule`,
+      "",
+      "[Timer]",
+      ...onCalendar(s).map((t) => `OnCalendar=${t}${tz}`),
+      // A run missed while the PC was off happens at the next boot.
+      "Persistent=true",
+      "",
+      "[Install]",
+      "WantedBy=timers.target",
+      "",
+    ].join("\n"),
+  };
+}
+
+/** Each feed's applied settings: the cache, else the defaults. */
+export function appliedSettings(io: Io): Record<AgentName, AgentVersion> {
+  return Object.fromEntries(AGENTS.map((a) => [a, readCache(io.env, a, io) ?? defaultsFor(a)])) as Record<AgentName, AgentVersion>;
+}
+
+export function timerUnits(env: Env, applied?: Record<AgentName, AgentVersion>): Unit[] {
+  return AGENTS.map((a) => timerUnit(env, a, (applied?.[a] ?? defaultsFor(a)).schedule));
+}
+
+export function units(env: Env, applied?: Record<AgentName, AgentVersion>): Unit[] {
   const out: Unit[] = [];
-  for (const [feed, times] of Object.entries(SCHEDULE)) {
+  for (const feed of AGENTS) {
     out.push({
       name: `ops-pc-${feed}.service`,
       text: [
@@ -55,24 +87,22 @@ export function units(env: Env): Unit[] {
         "",
       ].join("\n"),
     });
-    out.push({
-      name: `ops-pc-${feed}.timer`,
-      text: [
-        "[Unit]",
-        `Description=ops-pc ${feed} feed schedule`,
-        "",
-        "[Timer]",
-        ...times.map((t) => `OnCalendar=${t}${tz}`),
-        // A run missed while the PC was off happens at the next boot.
-        "Persistent=true",
-        "",
-        "[Install]",
-        "WantedBy=timers.target",
-        "",
-      ].join("\n"),
-    });
   }
-  return out;
+  return [...out, ...timerUnits(env, applied), ...syncUnits(env)];
+}
+
+/** `ops-pc sync` every minute; a minute missed while the PC was off is not caught up. */
+function syncUnits(env: Env): Unit[] {
+  return [
+    {
+      name: SYNC_TIMER.replace(".timer", ".service"),
+      text: ["[Unit]", "Description=ops-pc settings, schedules and run-now from the hub", "", "[Service]", "Type=oneshot", ...serviceLines(env, "sync"), ""].join("\n"),
+    },
+    {
+      name: SYNC_TIMER,
+      text: ["[Unit]", "Description=ops-pc sync every minute", "", "[Timer]", "OnCalendar=*-*-* *:*:00", "", "[Install]", "WantedBy=timers.target", ""].join("\n"),
+    },
+  ];
 }
 
 export function systemctl(env: Env, args: string[]): { ok: boolean; out: string } {
@@ -83,7 +113,8 @@ export function systemctl(env: Env, args: string[]): { ok: boolean; out: string 
 export async function timersCommand(args: string[], io: Io): Promise<number> {
   const [cmd, ...rest] = args;
   if (cmd === "install") {
-    const us = units(io.env);
+    const applied = appliedSettings(io);
+    const us = units(io.env, applied);
     if (rest.includes("--print")) {
       for (const u of us) io.out(`# ${u.name}\n${u.text}`);
       return 0;
@@ -97,11 +128,17 @@ export async function timersCommand(args: string[], io: Io): Promise<number> {
       return 1;
     }
     let failed = false;
-    for (const u of us.filter((x) => x.name.endsWith(".timer"))) {
-      const r = systemctl(io.env, ["enable", "--now", u.name]);
-      io.out(`${r.ok ? "enabled" : "FAILED "} ${u.name}`);
+    for (const feed of AGENTS) {
+      const name = `ops-pc-${feed}.timer`;
+      // A paused feed keeps its unit file; its timer is only disabled.
+      const paused = applied[feed].paused;
+      const r = systemctl(io.env, [paused ? "disable" : "enable", "--now", name]);
+      io.out(`${r.ok ? (paused ? "paused " : "enabled") : "FAILED "} ${name}`);
       failed ||= !r.ok;
     }
+    const s = systemctl(io.env, ["enable", "--now", SYNC_TIMER]);
+    io.out(`${s.ok ? "enabled" : "FAILED "} ${SYNC_TIMER}`);
+    failed ||= !s.ok;
     io.out("So the timers run while you are logged out, run once: loginctl enable-linger $USER");
     return failed ? 1 : 0;
   }

@@ -12,7 +12,8 @@ function checkLabel(label: string): void {
   if (!validLabel(label)) throw new Error(`bad Canvas account label "${label}": use letters, digits, - and _ (at most 32)`);
 }
 
-export function canvasSettings(env: Env, label = DEFAULT_LABEL) {
+/** `canvasUrl` comes from the agent settings (OPS_PC_CANVAS_URL, the hub, the cache or the default). */
+export function canvasSettings(env: Env, label = DEFAULT_LABEL, canvasUrl = env.OPS_PC_CANVAS_URL || DEFAULT_CANVAS_URL) {
   checkLabel(label);
   const { stateDir } = paths(env);
   const def = label === DEFAULT_LABEL;
@@ -20,7 +21,7 @@ export function canvasSettings(env: Env, label = DEFAULT_LABEL) {
     label,
     /** Feed health name: `canvas` for the default label, `canvas.<label>` for others (like `email.<label>`). */
     feed: def ? ("canvas" as const) : (`canvas.${label.toLowerCase()}` as const),
-    canvasUrl: (env.OPS_PC_CANVAS_URL || DEFAULT_CANVAS_URL).replace(/\/+$/, ""),
+    canvasUrl: canvasUrl.replace(/\/+$/, ""),
     profileDir: def ? env.OPS_PC_CANVAS_PROFILE || join(stateDir, "chrome-canvas") : join(stateDir, `chrome-canvas.${label}`),
     /** Canvas session cookies (Chrome drops session cookies on close). Mode 0600, outside the repo. */
     sessionFile: join(stateDir, def ? "canvas-session.json" : `canvas-session.${label}.json`),

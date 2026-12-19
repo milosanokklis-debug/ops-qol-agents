@@ -1,8 +1,6 @@
 // One model call per mailbox run: a class, importance and a stated deadline for each new thread.
-// The importance rule is email/IMPORTANCE.md, sent with every call. A bad or missing answer fails the whole call:
+// The importance rule (settings; email/IMPORTANCE.md by default) is sent with every call. A bad or missing answer fails the whole call:
 // a class is never guessed.
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
 import type { Env } from "../common/paths.ts";
 import { runModel } from "../common/model.ts";
 import type { GmailThread } from "./gmail.ts";
@@ -21,7 +19,6 @@ export interface Verdict {
 
 export class ClassifyError extends Error {}
 
-const RULE_FILE = resolve(import.meta.dirname, "../../email/IMPORTANCE.md");
 
 const SCHEMA = {
   type: "object",
@@ -85,10 +82,10 @@ function eventOf(v: unknown): Verdict["event"] {
   return { start_at: start, end_at: end && end > start ? end : null };
 }
 
-export async function classify(threads: GmailThread[], env: Env): Promise<Map<string, Verdict>> {
+/** `rule`: the importance rule, with the owner's context block after it. */
+export async function classify(threads: GmailThread[], env: Env, rule: string): Promise<Map<string, Verdict>> {
   const all = new Map<string, Verdict>();
   if (threads.length === 0) return all;
-  const rule = readFileSync(RULE_FILE, "utf8");
   for (let i = 0; i < threads.length; i += BATCH) {
     for (const [k, v] of await classifyBatch(threads.slice(i, i + BATCH), rule, env)) all.set(k, v);
   }
