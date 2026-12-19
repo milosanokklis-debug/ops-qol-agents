@@ -70,7 +70,7 @@ export async function sendFeedHealth(store: Store, feed: Feed, env: Env, run: { 
   await reportFeedHealth(env, feed, { last_success_at: get("last_success_at"), last_error_at: get("last_error_at"), last_error: get("last_error"), items: run.items });
 }
 
-/** Replaces this device's ops-pc rows on the hub (hub v3.70); opsctl's rows of the same device stay. */
+/** Replaces this device's ops-pc rows on the hub (hub v3.71); opsctl's rows of the same device stay. */
 export function reportConnections(env: Env, connections: object[], f: typeof fetch = fetch): Promise<void> {
   return post(env, "connections", "/d/v1/connections", { source: "ops-pc", connections }, f);
 }

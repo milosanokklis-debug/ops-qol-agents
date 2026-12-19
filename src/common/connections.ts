@@ -1,5 +1,5 @@
 // `ops-pc connections [--json] [--report]`: this OS user's personal agents (Canvas and email), one row per account
-// label, as hub v3.70 `personal_agent` connections. Local only: a session file or refresh token exists, the open
+// label, as hub v3.71 `personal_agent` connections. Local only: a session file or refresh token exists, the open
 // health incident and the last success. It never refreshes a token or opens a browser, and never reads out a cookie
 // or token. --report replaces this device's ops-pc rows on the hub (best effort, exit 0 either way).
 import type { Io } from "./io.ts";
