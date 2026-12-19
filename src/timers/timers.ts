@@ -11,6 +11,7 @@ import { AGENTS, defaultsFor, readCache, validateSchedule, type AgentName, type 
 
 export const REPO = resolve(import.meta.dirname, "..", "..");
 export const BIN = join(REPO, "bin", "ops-pc");
+export const SYNC_TIMER = "ops-pc-sync.timer";
 
 /** The OnCalendar values for a schedule (systemd calendar syntax), rendered only from validated parts. */
 export function onCalendar(s: Schedule): string[] {
@@ -87,7 +88,21 @@ export function units(env: Env, applied?: Record<AgentName, AgentVersion>): Unit
       ].join("\n"),
     });
   }
-  return [...out, ...timerUnits(env, applied)];
+  return [...out, ...timerUnits(env, applied), ...syncUnits(env)];
+}
+
+/** `ops-pc sync` every minute; a minute missed while the PC was off is not caught up. */
+function syncUnits(env: Env): Unit[] {
+  return [
+    {
+      name: SYNC_TIMER.replace(".timer", ".service"),
+      text: ["[Unit]", "Description=ops-pc settings, schedules and run-now from the hub", "", "[Service]", "Type=oneshot", ...serviceLines(env, "sync"), ""].join("\n"),
+    },
+    {
+      name: SYNC_TIMER,
+      text: ["[Unit]", "Description=ops-pc sync every minute", "", "[Timer]", "OnCalendar=*-*-* *:*:00", "", "[Install]", "WantedBy=timers.target", ""].join("\n"),
+    },
+  ];
 }
 
 export function systemctl(env: Env, args: string[]): { ok: boolean; out: string } {
@@ -121,6 +136,9 @@ export async function timersCommand(args: string[], io: Io): Promise<number> {
       io.out(`${r.ok ? (paused ? "paused " : "enabled") : "FAILED "} ${name}`);
       failed ||= !r.ok;
     }
+    const s = systemctl(io.env, ["enable", "--now", SYNC_TIMER]);
+    io.out(`${s.ok ? "enabled" : "FAILED "} ${SYNC_TIMER}`);
+    failed ||= !s.ok;
     io.out("So the timers run while you are logged out, run once: loginctl enable-linger $USER");
     return failed ? 1 : 0;
   }

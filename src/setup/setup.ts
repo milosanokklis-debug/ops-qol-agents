@@ -27,7 +27,7 @@ import {
   type Lane,
 } from "../common/device.ts";
 import { DEFAULT_PORT } from "../concierge/server.ts";
-import { appliedSettings, lit, REPO, serviceLines, systemctl, unitDir, units, type Unit } from "../timers/timers.ts";
+import { appliedSettings, lit, REPO, serviceLines, SYNC_TIMER, systemctl, unitDir, units, type Unit } from "../timers/timers.ts";
 import type { AgentName } from "../common/agent-settings.ts";
 
 const USAGE = "usage: ops-pc setup --lane personal|work [--user-only] [--port <n>] [--dry-run]";
@@ -298,6 +298,8 @@ class Setup {
       } else if (on) this.say("timers", `ok: ${name} enabled`);
       else this.change("timers", ["enable", "--now", name]);
     }
+    if (this.enabled(SYNC_TIMER)) this.say("timers", `ok: ${SYNC_TIMER} enabled`);
+    else this.change("timers", ["enable", "--now", SYNC_TIMER]);
   }
 
   /** The concierge's unit, its settings file (team and AUD, not secrets) and, once both are set, the service. */

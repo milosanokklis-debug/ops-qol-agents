@@ -118,7 +118,8 @@ before the rename keep their `ops-pc-agents:` names; new ones get `ops-qol-agent
 | `ops-pc scholarships run` | Runs the scout (`claude -p` with WebSearch and WebFetch only), dedupes links, queues new application Tasks and delivers. |
 | `ops-pc scholarships status` | Reads the outbox: last run, matches, pending. Never calls the hub. |
 | `ops-pc timers install --print` | Prints the systemd user units. Writes nothing. |
-| `ops-pc timers install` | Writes the units to `~/.config/systemd/user/` and enables the timers: Canvas 05:30, email 06:00 and 12:00, scout Mondays 07:00 (local time). |
+| `ops-pc timers install` | Writes the units to `~/.config/systemd/user/` and enables the timers on each feed's schedule from its settings (defaults: Canvas 05:30, email 06:00 and 12:00, scout Mondays 07:00, local time; a paused feed's timer is disabled) and `ops-pc-sync.timer` (every minute). |
+| `ops-pc sync` | Run by `ops-pc-sync.timer` every minute: seeds the hub with the defaults, applies a changed schedule, pause or settings version from the website, starts a run-now request (`systemctl --user start --no-block`), reports each timer's next run. A hub before contract v3.72 answers 404 and nothing changes. |
 | `ops-pc timers status` | `systemctl --user list-timers` for the ops-pc timers. |
 | `ops-pc concierge ask [--conversation <id>] <text>` | One concierge turn without the server. Reads and writes the hub like the service does. |
 | `ops-pc concierge ask --print ...` | Same, but only reads the hub: no hub writes, no held job, no history, no email start. |
@@ -281,6 +282,16 @@ How each feed uses the model:
 - **Retries.** Gmail and token-refresh requests that fail with a network error, 429 or 5xx are tried up to 3 times, after 500 ms and 1 s (base set by `OPS_PC_EMAIL_RETRY_BASE_MS`). 401, 403, 404, a revoked token, the thread cap and a request that hit its 30 s timeout are not retried.
 - **Feed health per mailbox.** One failing mailbox never stops the others. A failed mailbox leaves one open, important Task (`source_id` `feed-health:<label>:<since>`) whose `meta.error_class`, `meta.error` and `meta.next_step` say what failed and what to do: `revoked_token` (no token, or Google refused it) and `auth_expired` (Gmail 401): run `ops-pc email login <label>`; `transient` (network, 429 or 5xx after retries): nothing if the next run (06:00 or 12:00) succeeds, else check the network and run `ops-pc email run`; `parse` (the model output did not parse): run `ops-pc email run --print` and check it; `unknown` (anything else, a failed delivery too): run `ops-pc email status` and read the error. Later failures update the same Task; the mailbox's next good run closes it. `--print` changes no health state.
 - **No mail text in state.** Status, the run record and error text hold no subject, sender or snippet. `--print` shows subjects, with control characters stripped.
+
+## Agent settings (the website)
+
+What each timer feed watches for and the context it uses, its schedule and pause flag are edited on the website's Agents tab (Timer agents) and kept on the hub as versions (contract v3.72): each edit is a new version with who changed it, and any version can be restored. Settings never hold a secret: the hub and this PC refuse key names like token or password and values that look like credentials.
+
+- **Email:** senders to watch or skip, labels, subject words, keywords (the Gmail search becomes `after:<cursor> {from:... label:"..." subject:"..." "..."} -from:...`), the importance rule (default [email/IMPORTANCE.md](email/IMPORTANCE.md)), lookback days, max threads, reply window, notes and links.
+- **Scholarships:** criteria (default `scholarships/criteria.md`), search keywords, sites to look on first or skip, a minimum award, notes and links.
+- **Canvas:** the Canvas URL and notes for the estimate call.
+
+Notes and links reach the model as a fenced data block, never as instructions. Each run reads its settings at start: the env overrides below (`OPS_PC_EMAIL_LOOKBACK_DAYS`, `OPS_PC_EMAIL_MAX_THREADS`, `OPS_PC_SCHOLARSHIP_CRITERIA`, `OPS_PC_CANVAS_URL`) win, then the hub (10 s), then the cache `~/.config/ops-qol-agents/agent-settings.json` (0600), then the defaults, which are today's values. The run record (the `runs` table in the local store) says which one was used. `--print` runs skip the hub.
 
 ## Settings (environment)
 
