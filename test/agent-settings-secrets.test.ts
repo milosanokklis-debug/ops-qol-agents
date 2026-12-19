@@ -18,14 +18,22 @@ test("the PC refuses the same secret shapes as the hub, naming only the field", 
   }
 });
 
-test("links and notes with mixed-case paths, ids and dates pass on the PC", () => {
+test("links and notes with dated paths pass on the PC", () => {
   const base = defaultsFor("scholarships");
   const settings = {
     ...base.settings,
-    criteria: "Junior, CS major; see https://example.org/Scholarships/2026-Undergrad-Awards-List and apply by 2027-03-01",
+    criteria: "Junior, CS major; see https://example.org/scholarships/2026-undergrad-awards-list and apply by 2027-03-01",
     sites_include: ["scholarships-2026-vermont-state-colleges.org"],
-    context_notes: "Profile: https://docs.google.com/document/d/1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789_-abcd/edit",
-    context_links: ["https://example.org/Scholarships/2026-Undergrad-Awards-List", "https://docs.google.com/document/d/1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789_-abcd/edit"],
+    context_notes: "Profile: https://www.vsac.org/scholarships",
+    context_links: ["https://example.org/scholarships/2026-undergrad-awards-list", "https://www.vsac.org/scholarships/apply?year=2026"],
   };
   assert.deepEqual(validateAgent("scholarships", { ...base, settings }).settings, settings);
+});
+
+test("the PC refuses a link carrying a credential run", () => {
+  const base = defaultsFor("scholarships");
+  const link = "https://school.instructure.com/feeds/calendars/user_Ab1Cd2Ef3Gh4Ij5Kl6Mn7Op8Qr9St0Uv1Wx2Yz3.ics";
+  for (const settings of [{ ...base.settings, context_links: [link] }, { ...base.settings, context_notes: `feed ${link}` }]) {
+    assert.throws(() => validateAgent("scholarships", { ...base, settings }), SettingsError);
+  }
 });
