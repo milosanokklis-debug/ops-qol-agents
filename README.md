@@ -48,10 +48,11 @@ What it does, in order:
 8. the tunnel route: already there for the first user; for another user, a `next:` line with the dashboard route.
 
 Flags: `--lane personal|work|hub` (required), `--user-only`, `--port <n>` (pick the concierge port yourself),
-`--dry-run`. Canvas and email run only on personal-lane devices; on work and hub, setup
-removes their timers. The lane the hub has a registered device in decides: setup follows it when `--lane` names the
-same one and else stops and says what to do. When the hub cannot say, another `--lane` is refused (a new lane is a new
-device: `ops-pc device init --force --lane <lane>`, register it, run setup with the new lane).
+`--dry-run`. Canvas and email run only on personal-lane devices; on work and hub, setup removes their timers.
+For a registered device the hub's lane wins. When `--lane` differs from this user's saved lane, setup asks the hub: it
+follows the hub when the two agree, and else stops and says what to do. When the hub cannot say, setup refuses the
+other `--lane` (a new lane is a new device: `ops-pc device init --force --lane <lane>`, register it, run setup with
+the new lane).
 
 ### This PC (my-pc), the first user
 
@@ -122,8 +123,8 @@ before the rename keep their `ops-pc-agents:` names; new ones get `ops-qol-agent
 | `ops-pc scholarships run` | Runs the scout (`claude -p` with WebSearch and WebFetch only), dedupes links, queues new application Tasks and delivers. |
 | `ops-pc scholarships status` | Reads the outbox: last run, matches, pending. Never calls the hub. |
 | `ops-pc timers install --print` | Prints the systemd user units. Writes nothing. |
-| `ops-pc timers install` | Writes the units to `~/.config/systemd/user/` and enables the timers on each feed's schedule from its settings (defaults: Canvas 05:30, email 06:00 and 12:00, scout Mondays 07:00, local time; a paused feed's timer is disabled) and `ops-pc-sync.timer` (every minute). |
-| `ops-pc sync` | Run by `ops-pc-sync.timer` every minute: seeds the hub with the defaults, applies a changed schedule, pause or settings version from the website, starts a run-now request (`systemctl --user start --no-block`), reports each timer's next run. A hub before contract v3.73 answers 404 and nothing changes. |
+| `ops-pc timers install` | Writes the units to `~/.config/systemd/user/` and enables the timers on each feed's schedule from its settings (defaults: Canvas 05:30, email 06:00 and 12:00, scout Mondays 07:00, local time; a paused feed's timer is disabled) and `ops-pc-sync.timer` (every minute). Outside the personal lane it removes the Canvas and email units instead. |
+| `ops-pc sync` | Run by `ops-pc-sync.timer` every minute: seeds the hub with the defaults, applies a changed schedule, pause or settings version from the website, starts a run-now request (`systemctl --user start --no-block`), reports each timer's next run. Follows the lane the hub has this device in: outside personal it removes the Canvas and email units, back on personal it restores them. A hub before contract v3.73 answers 404 and nothing changes. |
 | `ops-pc timers status` | `systemctl --user list-timers` for the ops-pc timers. |
 | `ops-pc concierge ask [--conversation <id>] <text>` | One concierge turn without the server. Reads and writes the hub like the service does. |
 | `ops-pc concierge ask --print ...` | Same, but only reads the hub: no hub writes, no held job, no history, no email start. |

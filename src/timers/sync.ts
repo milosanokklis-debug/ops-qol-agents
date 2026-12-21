@@ -44,6 +44,9 @@ function timerStatus(io: Io, agent: AgentName): { next_run_at: string | null; ti
   return { next_run_at: next ? new Date(Number(next[1]) * 1000).toISOString() : null, timer_state: state ? state[1] : "unknown" };
 }
 
+/** Setup and timers install remove units without the sync's state, so an applied version counts only while both are there. */
+const hasUnits = (io: Io, agent: AgentName) => ["service", "timer"].every((t) => existsSync(join(unitDir(io.env), `ops-pc-${agent}.${t}`)));
+
 /** Writes the feed's timer unit when its text changed, and its service unit when there is none. True when it wrote. */
 function writeUnits(io: Io, agent: AgentName, schedule: Parameters<typeof timerUnit>[2]): boolean {
   const file = (u: Unit) => join(unitDir(io.env), u.name);
@@ -93,8 +96,7 @@ export async function syncCommand(io: Io): Promise<number> {
   try {
     const gone = removePersonalUnits(io.env);
     if (gone.found.length) io.out(`sync: ${gone.ok ? "removed" : "could not fully remove"} the Canvas and email units (lane ${lane})`);
-    // Setup and timers install remove units too, so any sync that is or was outside personal forgets what it applied.
-    if (lane !== "personal" || (cfg.lane ?? lane) !== lane) for (const a of PERSONAL_AGENTS) store.setState(STATE, `applied:${a}`, null);
+    for (const a of PERSONAL_AGENTS) if (lane !== "personal" || !hasUnits(io, a)) store.setState(STATE, `applied:${a}`, null);
     let failed = !gone.ok;
     for (const agent of agents) {
       if (rows.some((x) => x?.agent === agent)) continue;
