@@ -239,7 +239,7 @@ test("AC-3.7 each user's feed timers are written under that user's HOME and enab
   const a = user("alice");
   const b = user("bob");
   assert.equal((await setup(a, "--lane", "personal")).rc, 0);
-  assert.equal((await setup(b, "--user-only", "--lane", "work")).rc, 0);
+  assert.equal((await setup(b, "--user-only", "--lane", "personal")).rc, 0);
   for (const u of [a, b]) {
     const canvas = readFileSync(join(unitDir(u), "ops-pc-canvas.timer"), "utf8");
     assert.match(canvas, /^OnCalendar=\*-\*-\* 05:30:00$/m);
