@@ -1,9 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { statSync, readFileSync, existsSync } from "node:fs";
+import { statSync, readFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { main } from "../src/cli.ts";
-import { loadPrivateKey, publicKeyOf, hubSettings, DEFAULT_HUB_URL } from "../src/common/device.ts";
+import { loadPrivateKey, publicKeyOf, hubSettings, DEFAULT_HUB_URL, deviceLane, personalAgentsHere } from "../src/common/device.ts";
 import { testEnv, captureIo } from "./helpers/env.ts";
 
 test("AC-3.1 device init stores the key under ops-qol-agents and prints public key, lane and name", async () => {
@@ -83,4 +83,43 @@ test("AC-3.4 device set refuses a missing --url value and plain http to a non-lo
   assert.equal(await main(["device", "set", "dev-1", "--url", "http://hub.example.test"], captureIo(t.env)), 2);
   assert.equal(hubSettings(t.env).deviceId, null);
   assert.equal(await main(["device", "set", "dev-1", "--url", "https://hub.example.test"], captureIo(t.env)), 0);
+});
+
+const writeLane = (t: ReturnType<typeof testEnv>, lane?: string) => {
+  mkdirSync(join(t.env.OPS_PC_HOME!, "config"), { recursive: true });
+  writeFileSync(join(t.env.OPS_PC_HOME!, "config", "config.json"), JSON.stringify(lane === undefined ? {} : { lane }));
+};
+
+test("lane hub: deviceLane is hub and Canvas and email agents are off; personal or unset keeps them", () => {
+  const t = testEnv();
+  writeLane(t, "hub");
+  assert.equal(deviceLane(t.env), "hub");
+  assert.equal(personalAgentsHere(t.env), false);
+  writeLane(t, "work");
+  assert.equal(personalAgentsHere(t.env), false);
+  writeLane(t, "personal");
+  assert.equal(personalAgentsHere(t.env), true);
+  writeLane(t);
+  assert.equal(personalAgentsHere(t.env), true);
+  writeLane(t, "x");
+  assert.throws(() => deviceLane(t.env), /personal, work or hub/);
+});
+
+test("device init --lane hub and setup --lane hub --dry-run parse; lane x names personal, work or hub", async () => {
+  const t = testEnv();
+  const io = captureIo(t.env);
+  assert.equal(await main(["device", "init", "--lane", "hub"], io), 0, io.errors.join("\n"));
+  assert.match(io.lines.join("\n"), /^lane: hub$/m);
+  assert.equal(deviceLane(t.env), "hub");
+
+  const s = captureIo(testEnv().env);
+  assert.equal(await main(["setup", "--lane", "hub", "--dry-run"], s), 0, s.lines.join("\n") + s.errors.join("\n"));
+  assert.match(s.lines.join("\n"), /lane hub/);
+
+  const bad = captureIo(testEnv().env);
+  assert.equal(await main(["device", "init", "--lane", "x"], bad), 2);
+  assert.match(bad.errors.join("\n"), /personal, work or hub/);
+  const badSetup = captureIo(testEnv().env);
+  assert.equal(await main(["setup", "--lane", "x", "--dry-run"], badSetup), 2);
+  assert.match(badSetup.errors.join("\n"), /personal\|work\|hub/);
 });

@@ -56,7 +56,7 @@ test("AC-1.2 device init --lane work keeps lane work in this user's config; the 
   const t3 = testEnv();
   const r3 = await run(t3.env, "device", "init", "--lane", "home");
   assert.equal(r3.rc, 2);
-  assert.match(r3.err, /personal or work/);
+  assert.match(r3.err, /personal, work or hub/);
   assert.equal(loadPrivateKey(t3.env), null, "a refused init stored a key");
 });
 
