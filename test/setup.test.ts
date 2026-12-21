@@ -121,7 +121,7 @@ test("AC-3.1 two users get their own config, key, units, port and hostname", asy
   assert.ok(!ra.out.includes(ka) && !rb.out.includes(kb), "a private key was printed");
 
   for (const u of [a, b]) {
-    assert.ok(existsSync(join(unitDir(u), "ops-pc-canvas.timer")));
+    assert.ok(existsSync(join(unitDir(u), "ops-pc-scholarships.timer")));
     assert.ok(existsSync(join(unitDir(u), "ops-pc-concierge.service")));
   }
   assert.match(rb.out, /ops-qol-agents:bob@/);
