@@ -82,7 +82,7 @@ export async function syncCommand(io: Io): Promise<number> {
     return 1;
   }
   const body = (await r.json()) as { lane?: unknown; agents?: unknown; run_requests?: unknown };
-  // v3.91: the hub's registered lane is the source of truth; an older hub sends none.
+  // The hub's registered lane is the source of truth; an older hub sends none.
   const cfg = readConfig(io.env);
   if (isLane(body.lane) && body.lane !== cfg.lane) {
     writeConfig(io.env, { ...cfg, lane: body.lane });

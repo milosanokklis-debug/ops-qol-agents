@@ -410,7 +410,7 @@ async function registered(lane: string) {
   return { a, hub };
 }
 
-test("v3.91: setup --lane hub follows the hub when it has this device as lane hub", async () => {
+test("setup --lane hub follows the hub when it has this device as lane hub", async () => {
   const { a, hub } = await registered("hub");
   const r = await setup(a, "--lane", "hub");
   assert.equal(r.rc, 0, r.out + r.err);
@@ -419,7 +419,7 @@ test("v3.91: setup --lane hub follows the hub when it has this device as lane hu
   assert.ok(!existsSync(join(unitDir(a), "ops-pc-canvas.timer")), "the Canvas timer stayed on lane hub");
 });
 
-test("v3.91: setup --lane hub stops when the hub has this device as lane personal", async () => {
+test("setup --lane hub stops when the hub has this device as lane personal", async () => {
   const { a } = await registered("personal");
   const before = snapshot(a.env.OPS_PC_HOME!);
   const r = await setup(a, "--lane", "hub");

@@ -219,7 +219,7 @@ test("step 7: a cache that cannot be written leaves that agent unapplied, applie
   assert.ok(!c.calls().some((x) => /enable --now ops-pc-(canvas|email|scholarships)\.timer/.test(x)), c.calls().join("\n"));
 });
 
-/** The sync answer carries `lane` (hub v3.91); a function is asked at each sync. */
+/** The sync answer carries `lane` (newer hubs); a function is asked at each sync. */
 function answerLane(hub: FakeHub, lane: unknown) {
   const prev = hub.route;
   hub.route = (method, path, body) => {
@@ -230,7 +230,7 @@ function answerLane(hub: FakeHub, lane: unknown) {
 const laneOf = (c: Ctx) => JSON.parse(readFileSync(join(paths(c.env).configDir, "config.json"), "utf8")).lane;
 const PERSONAL_UNITS = ["ops-pc-canvas.service", "ops-pc-canvas.timer", "ops-pc-email.service", "ops-pc-email.timer"];
 
-test("v3.91: the hub says lane hub: config follows, Canvas and email units go, nothing of theirs is seeded, applied, reported or started", async () => {
+test("the hub says lane hub: config follows, Canvas and email units go, nothing of theirs is seeded, applied, reported or started", async () => {
   const c = await setup();
   mkdirSync(c.dir, { recursive: true });
   for (const n of PERSONAL_UNITS) writeFileSync(join(c.dir, n), "old");
@@ -260,7 +260,7 @@ test("v3.91: the hub says lane hub: config follows, Canvas and email units go, n
   for (const id of ["rq-c", "rq-e", "lg-c"]) assert.equal((posts(c, new RegExp(`/runs/${id}/result$`))[0]?.body as { ok?: boolean } | undefined)?.ok, false, id);
 });
 
-test("v3.91: a sync answer without a valid lane leaves config.json as it is", async () => {
+test("a sync answer without a valid lane leaves config.json as it is", async () => {
   const c = await setup();
   servePcAgents(c.hub, all);
   const before = readFileSync(join(paths(c.env).configDir, "config.json"), "utf8");
@@ -305,7 +305,7 @@ function writeLane(c: Ctx, lane: string) {
 }
 
 for (const lane of ["hub", "work"]) for (const [how, leave] of Object.entries(leavePersonal)) {
-  test(`v3.91: ${lane} back to personal after ${how}: the Canvas and email timers and services come back`, async () => {
+  test(`${lane} back to personal after ${how}: the Canvas and email timers and services come back`, async () => {
     const c = await setup();
     servePcAgents(c.hub, all);
     let answered = "personal";
@@ -336,7 +336,7 @@ test("sync leaves an existing service unit as it is", async () => {
   assert.equal(readFileSync(join(c.dir, "ops-pc-canvas.service"), "utf8"), "installed");
 });
 
-test("v3.91: a disable or enable that fails is tried again by the next sync", async () => {
+test("a disable or enable that fails is tried again by the next sync", async () => {
   const c = await setup();
   servePcAgents(c.hub, all);
   let lane = "personal";

@@ -438,7 +438,7 @@ async function registeredLane(env: Env, io: Io): Promise<Lane | null> {
       return null;
     }
     const lane = ((await r.json()) as { lane?: unknown }).lane;
-    if (!isLane(lane)) io.out("[lane] the hub did not say this device's lane (a hub before v3.91)");
+    if (!isLane(lane)) io.out("[lane] the hub did not say this device's lane (an older hub)");
     return isLane(lane) ? lane : null;
   } catch (e) {
     io.out(`[lane] could not ask the hub for this device's lane (${(e as Error).name})`);
