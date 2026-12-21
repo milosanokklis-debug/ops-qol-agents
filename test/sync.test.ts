@@ -215,3 +215,55 @@ test("step 7: a cache that cannot be written leaves that agent unapplied, applie
   assert.match(r.err, /settings cache not written/);
   assert.ok(!c.calls().some((x) => /enable --now ops-pc-(canvas|email|scholarships)\.timer/.test(x)), c.calls().join("\n"));
 });
+
+/** The sync answer carries `lane` (hub v3.91). */
+function answerLane(hub: FakeHub, lane: unknown) {
+  const prev = hub.route;
+  hub.route = (method, path, body) => {
+    const r = prev(method, path, body);
+    return method === "GET" && path.startsWith("/d/v1/pc-agents/sync") ? [r[0], { ...(r[1] as object), lane }] : r;
+  };
+}
+const laneOf = (c: Ctx) => JSON.parse(readFileSync(join(paths(c.env).configDir, "config.json"), "utf8")).lane;
+const PERSONAL_UNITS = ["ops-pc-canvas.service", "ops-pc-canvas.timer", "ops-pc-email.service", "ops-pc-email.timer"];
+
+test("v3.91: the hub says lane hub: config follows, Canvas and email units go, nothing of theirs is seeded, applied, reported or started", async () => {
+  const c = await setup();
+  mkdirSync(c.dir, { recursive: true });
+  for (const n of PERSONAL_UNITS) writeFileSync(join(c.dir, n), "old");
+  servePcAgents(c.hub, () => [version("canvas", 2), version("email", 2)], once([
+    { id: "rq-c", agent: "canvas", state: "claimed" },
+    { id: "rq-e", agent: "email", state: "claimed" },
+    { id: "lg-c", agent: "canvas", action: "login", label: "school", state: "claimed" },
+    { id: "rq-s", agent: "scholarships", state: "claimed" },
+  ]));
+  answerLane(c.hub, "hub");
+  c.env.FAKE_SYSTEMD_ENV = "DISPLAY=:0\\n";
+  const r = await sync(c);
+  assert.equal(r.rc, 0, r.out + r.err);
+  assert.equal(laneOf(c), "hub");
+  for (const n of PERSONAL_UNITS) assert.ok(!existsSync(join(c.dir, n)), `${n} left behind`);
+  assert.ok(c.calls().includes("--user disable --now ops-pc-canvas.timer ops-pc-email.timer"), c.calls().join("\n"));
+  assert.deepEqual(posts(c, /\/seed$/).map((p) => (p.body as { agent: string }).agent), ["scholarships"]);
+  assert.equal(readCache(c.env, "canvas", captureIo(c.env)), null);
+  assert.equal(readCache(c.env, "email", captureIo(c.env)), null);
+  assert.doesNotMatch(r.out, /(canvas|email) v2 applied/);
+  const status = posts(c, /\/status$/).at(-1)!.body as { agents: { agent: string }[] };
+  assert.deepEqual(status.agents.map((a) => a.agent), ["scholarships"]);
+  assert.ok(!c.calls().some((x) => /start --no-block ops-pc-(canvas|email)|enable --now ops-pc-(canvas|email)/.test(x)), c.calls().join("\n"));
+  assert.ok(!c.calls().some((x) => x.startsWith("systemd-run")), c.calls().join("\n"));
+  assert.ok(c.calls().includes("--user start --no-block ops-pc-scholarships.service"), c.calls().join("\n"));
+  for (const id of ["rq-c", "rq-e", "lg-c"]) assert.match(r.out, new RegExp(`^sync: .*${id}.*not started.*lane hub`, "m"));
+});
+
+test("v3.91: a sync answer without a valid lane leaves config.json as it is", async () => {
+  const c = await setup();
+  servePcAgents(c.hub, all);
+  const before = readFileSync(join(paths(c.env).configDir, "config.json"), "utf8");
+  assert.equal((await sync(c)).rc, 0);
+  assert.equal(readFileSync(join(paths(c.env).configDir, "config.json"), "utf8"), before);
+  answerLane(c.hub, "Hub");
+  assert.equal((await sync(c)).rc, 0);
+  assert.equal(readFileSync(join(paths(c.env).configDir, "config.json"), "utf8"), before);
+  assert.ok(existsSync(join(c.dir, "ops-pc-canvas.timer")), "a personal device lost its Canvas timer");
+});
