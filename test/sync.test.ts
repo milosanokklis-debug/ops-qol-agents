@@ -27,11 +27,14 @@ async function setup(): Promise<Ctx> {
   writeFileSync(join(bin, "systemctl"), [
     "#!/usr/bin/env bash",
     `echo "$*" >> ${log}`,
+    'if [ "$2" = "$FAKE_SYSTEMCTL_FAIL" ]; then echo "Failed to connect to bus" >&2; exit 1; fi',
     'if [ "$2" = show ]; then case "${@: -1}" in *.service) echo "${FAKE_SERVICE_STATE:-inactive}" ;; *) printf "NextElapseUSecRealtime=@1766318400\\nActiveState=active\\n" ;; esac; fi',
     'if [ "$2" = show-environment ]; then printf "%b" "${FAKE_SYSTEMD_ENV:-PATH=/usr/bin\\nHOME=/home/u\\n}"; fi',
     "",
   ].join("\n"));
   chmodSync(join(bin, "systemctl"), 0o755);
+  writeFileSync(join(bin, "loginctl"), "#!/usr/bin/env bash\necho yes\n");
+  chmodSync(join(bin, "loginctl"), 0o755);
   writeFileSync(join(bin, "systemd-run"), ["#!/usr/bin/env bash", `echo "systemd-run $*" >> ${log}`, 'exit "${FAKE_SYSTEMD_RUN_RC:-0}"', ""].join("\n"));
   chmodSync(join(bin, "systemd-run"), 0o755);
   const env = { ...t.env, PATH: `${bin}:${t.env.PATH}` };
@@ -269,20 +272,31 @@ test("v3.91: a sync answer without a valid lane leaves config.json as it is", as
   assert.ok(existsSync(join(c.dir, "ops-pc-canvas.timer")), "a personal device lost its Canvas timer");
 });
 
-const leavePersonal = {
-  "sync removed the units": async (c: Ctx, hubLane: (l: string) => void) => {
-    hubLane("hub");
+type Leave = (c: Ctx, lane: string, hubLane: (l: string) => void) => Promise<void>;
+const installOutside: Leave = async (c, lane) => {
+  writeLane(c, lane);
+  assert.equal(await main(["timers", "install"], captureIo(c.env)), 0);
+};
+const leavePersonal: Record<string, Leave> = {
+  "sync removed the units": async (c, lane, hubLane) => {
+    hubLane(lane);
     assert.equal((await sync(c)).rc, 0);
   },
-  "timers install removed the units, then sync ran": async (c: Ctx, hubLane: (l: string) => void) => {
-    writeLane(c, "hub");
-    assert.equal(await main(["timers", "install"], captureIo(c.env)), 0);
-    hubLane("hub");
+  "timers install removed the units, then sync ran": async (c, lane, hubLane) => {
+    await installOutside(c, lane, hubLane);
+    hubLane(lane);
     assert.equal((await sync(c)).rc, 0);
   },
-  "timers install removed the units, no sync in between": async (c: Ctx) => {
-    writeLane(c, "hub");
-    assert.equal(await main(["timers", "install"], captureIo(c.env)), 0);
+  "timers install removed the units, no sync in between": installOutside,
+  "timers install removed the units, then config.json went back to personal": async (c, lane, hubLane) => {
+    await installOutside(c, lane, hubLane);
+    writeLane(c, "personal");
+  },
+  "setup removed the units": async (c, lane, hubLane) => {
+    hubLane(lane);
+    const io = captureIo(c.env);
+    await main(["setup", "--user-only", "--lane", lane], io);
+    assert.match(io.lines.join("\n"), /\[timers\] removed ops-pc-canvas\.service/);
   },
 };
 function writeLane(c: Ctx, lane: string) {
@@ -290,8 +304,8 @@ function writeLane(c: Ctx, lane: string) {
   writeFileSync(f, JSON.stringify({ ...JSON.parse(readFileSync(f, "utf8")), lane }));
 }
 
-for (const [how, leave] of Object.entries(leavePersonal)) {
-  test(`v3.91: back to personal after ${how}: the Canvas and email timers and services come back`, async () => {
+for (const lane of ["hub", "work"]) for (const [how, leave] of Object.entries(leavePersonal)) {
+  test(`v3.91: ${lane} back to personal after ${how}: the Canvas and email timers and services come back`, async () => {
     const c = await setup();
     servePcAgents(c.hub, all);
     let answered = "personal";
@@ -299,7 +313,7 @@ for (const [how, leave] of Object.entries(leavePersonal)) {
     answerLane(c.hub, () => answered);
     assert.equal((await sync(c)).rc, 0);
     for (const n of PERSONAL_UNITS) assert.ok(existsSync(join(c.dir, n)), `${n} not written`);
-    await leave(c, hubLane);
+    await leave(c, lane, hubLane);
     for (const n of PERSONAL_UNITS) assert.ok(!existsSync(join(c.dir, n)), `${n} left behind`);
     hubLane("personal");
     const before = c.calls().length;
@@ -320,4 +334,28 @@ test("sync leaves an existing service unit as it is", async () => {
   writeFileSync(join(c.dir, "ops-pc-canvas.service"), "installed");
   assert.equal((await sync(c)).rc, 0);
   assert.equal(readFileSync(join(c.dir, "ops-pc-canvas.service"), "utf8"), "installed");
+});
+
+test("v3.91: a disable or enable that fails is tried again by the next sync", async () => {
+  const c = await setup();
+  servePcAgents(c.hub, all);
+  let lane = "personal";
+  answerLane(c.hub, () => lane);
+  assert.equal((await sync(c)).rc, 0);
+
+  lane = "hub";
+  c.env.FAKE_SYSTEMCTL_FAIL = "disable";
+  assert.equal((await sync(c)).rc, 1);
+  for (const n of PERSONAL_UNITS) assert.ok(existsSync(join(c.dir, n)), `${n} deleted while its timer may still run`);
+  delete c.env.FAKE_SYSTEMCTL_FAIL;
+  assert.equal((await sync(c)).rc, 0);
+  for (const n of PERSONAL_UNITS) assert.ok(!existsSync(join(c.dir, n)), `${n} left behind`);
+
+  lane = "personal";
+  c.env.FAKE_SYSTEMCTL_FAIL = "enable";
+  assert.equal((await sync(c)).rc, 1);
+  delete c.env.FAKE_SYSTEMCTL_FAIL;
+  const r = await sync(c);
+  assert.equal(r.rc, 0, r.err);
+  for (const a of ["canvas", "email"]) assert.match(r.out, new RegExp(`${a} v1 applied`));
 });

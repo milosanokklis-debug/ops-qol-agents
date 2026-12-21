@@ -38,6 +38,7 @@ echo "systemctl $*" >> ${log}
 [ "$1" = --user ] || exit 3
 case "$2" in
   is-enabled) if [ -e "${st}/$3" ]; then echo enabled; exit 0; else echo disabled; exit 1; fi ;;
+  disable) [ -e "${st}/fail-disable" ] && { echo "Failed to connect to bus" >&2; exit 1; } ;;
   enable) for u in "\${@:3}"; do [ "$u" = --now ] || : > "${st}/$u"; done ;;
 esac
 exit 0
@@ -377,6 +378,21 @@ for (const lane of ["hub", "work"]) {
     assert.ok(existsSync(join(unitDir(b), "ops-pc-canvas.timer")), "a dry run removed a unit");
   });
 }
+
+test("setup outside personal: a failed disable fails the timers step and keeps the units for the next run", async () => {
+  const b = user("bob");
+  mkdirSync(unitDir(b), { recursive: true });
+  const timer = join(unitDir(b), "ops-pc-canvas.timer");
+  writeFileSync(timer, "old");
+  writeFileSync(join(b.state, "fail-disable"), "");
+  const r = await setup(b, "--user-only", "--lane", "hub");
+  assert.equal(r.rc, 1, r.out);
+  assert.match(r.out, /failed: timers/);
+  assert.ok(existsSync(timer));
+  rmSync(join(b.state, "fail-disable"));
+  assert.equal((await setup(b, "--user-only", "--lane", "hub")).rc, 0);
+  assert.ok(!existsSync(timer));
+});
 
 /** A registered alice (config lane personal) whose hub answers the sync with `lane`. */
 async function registered(lane: string) {
