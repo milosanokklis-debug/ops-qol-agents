@@ -28,6 +28,7 @@ import {
   type Lane,
 } from "../common/device.ts";
 import { DEFAULT_PORT } from "../concierge/server.ts";
+import { signedFetch } from "../common/report.ts";
 import { appliedSettings, lit, PERSONAL_UNIT_FILES, removePersonalUnits, REPO, serviceLines, SYNC_TIMER, systemctl, unitDir, units, type Unit } from "../timers/timers.ts";
 import { laneAgents } from "../common/agent-settings.ts";
 
@@ -153,7 +154,7 @@ class Setup {
     const mode = this.a.userOnly ? "user-only (this PC is already set up)" : "full (first user on this PC)";
     this.io.out(`setup: user ${userName(this.env)}, lane ${this.a.lane}, mode ${mode}${this.a.dry ? ", dry run: nothing changes" : ""}`);
     try {
-      this.checkLane();
+      await this.checkLane();
       this.prereqs();
       const cfg = await this.config();
       await this.device();
@@ -174,11 +175,23 @@ class Setup {
     return this.failed.length ? 1 : 0;
   }
 
-  /** A registered device keeps its lane: changing it means registering a new device. */
-  checkLane() {
+  /** A registered device keeps the lane the hub has it in: setup follows the hub, else changing it means a new device. */
+  async checkLane() {
     const id = hubSettings(this.env).deviceId;
     const lane = deviceLane(this.env);
     if (id && lane !== this.a.lane) {
+      const hubLane = await registeredLane(this.env, this.io);
+      if (hubLane === this.a.lane) {
+        this.say("lane", `the hub has this device as lane ${hubLane}; this user's lane follows it (was ${lane})`);
+        return;
+      }
+      if (hubLane) {
+        throw new Stop(
+          2,
+          `the hub has this device (${id}) as lane ${hubLane}, not ${this.a.lane}; re-register it as lane ${this.a.lane} on the website (Devices), ` +
+            `or run setup with --lane ${hubLane}`,
+        );
+      }
       throw new Stop(
         2,
         `this user is registered as lane ${lane} (device ${id}); a new lane needs a new device: ` +
@@ -415,6 +428,24 @@ function conciergeUnit(env: Env, envFile: string): Unit {
       "",
     ].join("\n"),
   };
+}
+
+/** The lane the hub has this device in (its pc-agents sync, reading one agent so nothing is claimed); null when it cannot say. */
+async function registeredLane(env: Env, io: Io): Promise<Lane | null> {
+  try {
+    const r = await signedFetch(env, "GET", "/d/v1/pc-agents/sync?agent=scholarships", null, io.fetch, 10_000);
+    if (!r?.ok) {
+      await r?.body?.cancel();
+      io.out(`[lane] the hub did not say this device's lane (${r ? `answered ${r.status}` : "no device key or id"})`);
+      return null;
+    }
+    const lane = ((await r.json()) as { lane?: unknown }).lane;
+    if (!isLane(lane)) io.out("[lane] the hub did not say this device's lane (a hub before v3.91)");
+    return isLane(lane) ? lane : null;
+  } catch (e) {
+    io.out(`[lane] could not ask the hub for this device's lane (${(e as Error).name})`);
+    return null;
+  }
 }
 
 function probe(env: Env, tool: string, args: string[]): { ok: boolean; out: string } {
