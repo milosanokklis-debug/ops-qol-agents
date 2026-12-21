@@ -268,3 +268,26 @@ test("v3.91: a sync answer without a valid lane leaves config.json as it is", as
   assert.equal(readFileSync(join(paths(c.env).configDir, "config.json"), "utf8"), before);
   assert.ok(existsSync(join(c.dir, "ops-pc-canvas.timer")), "a personal device lost its Canvas timer");
 });
+
+test("v3.91: personal, then hub, then personal again: the Canvas and email timers come back", async () => {
+  const c = await setup();
+  servePcAgents(c.hub, all);
+  let lane = "personal";
+  answerLane(c.hub, undefined);
+  const prev = c.hub.route;
+  c.hub.route = (m, p, b) => {
+    const r = prev(m, p, b);
+    return r && m === "GET" && p.startsWith("/d/v1/pc-agents/sync") ? [r[0], { ...(r[1] as object), lane }] : r;
+  };
+  assert.equal((await sync(c)).rc, 0);
+  assert.ok(existsSync(join(c.dir, "ops-pc-canvas.timer")));
+  lane = "hub";
+  assert.equal((await sync(c)).rc, 0);
+  assert.ok(!existsSync(join(c.dir, "ops-pc-canvas.timer")));
+  lane = "personal";
+  const r = await sync(c);
+  assert.equal(r.rc, 0, r.err);
+  assert.equal(laneOf(c), "personal");
+  for (const n of ["ops-pc-canvas.timer", "ops-pc-email.timer"]) assert.ok(existsSync(join(c.dir, n)), `${n} not written again`);
+  assert.match(r.out, /canvas v1 applied/);
+});
