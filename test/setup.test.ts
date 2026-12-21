@@ -340,3 +340,21 @@ test("OPS_PC_DOMAIN sets the concierge hostname of a new setup; a bad value fall
   b.env.OPS_PC_DOMAIN = "bad domain!";
   assert.match((await setup(b, "--lane", "personal")).out, /hostname concierge\.example\.com/);
 });
+
+test("setup outside personal: the timers step writes no Canvas or email unit and removes old ones", async () => {
+  const b = user("bob");
+  const dir = unitDir(b);
+  mkdirSync(dir, { recursive: true });
+  const old = ["ops-pc-canvas.service", "ops-pc-canvas.timer", "ops-pc-email.service", "ops-pc-email.timer"];
+  for (const n of old) writeFileSync(join(dir, n), "old");
+  const r = await setup(b, "--user-only", "--lane", "hub");
+  assert.equal(r.rc, 0, r.out + r.err);
+  for (const n of old) assert.ok(!existsSync(join(dir, n)), `${n} left behind`);
+  assert.ok(existsSync(join(dir, "ops-pc-scholarships.timer")));
+  const calls = b.calls();
+  assert.ok(calls.includes("systemctl --user disable --now ops-pc-canvas.timer ops-pc-email.timer"), calls.join("\n"));
+  assert.ok(calls.includes("systemctl --user enable --now ops-pc-scholarships.timer"), calls.join("\n"));
+  assert.ok(!calls.some((c) => /enable --now ops-pc-(canvas|email)/.test(c)), calls.join("\n"));
+  const again = await setup(b, "--user-only", "--lane", "hub");
+  assert.match(again.out, /\b0 changes\b/);
+});
