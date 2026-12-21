@@ -7,8 +7,13 @@ import { canvasRun, canvasStatus } from "./run.ts";
 import { loadSettings } from "../common/agent-settings.ts";
 import { sendConnections } from "../common/connections.ts";
 import { signedFetch } from "../common/report.ts";
+import { notPersonalLine, personalAgentsHere } from "../common/device.ts";
 
 export async function canvasCommand(args: string[], io: Io): Promise<number> {
+  if (!personalAgentsHere(io.env)) {
+    io.err(notPersonalLine(io.env, "canvas"));
+    return 2;
+  }
   const [cmd, arg] = args;
   const label = (cmd === "login" || cmd === "probe") && arg && !arg.startsWith("--") ? arg : DEFAULT_LABEL;
   const flag = (name: string) => (args.includes(name) ? args[args.indexOf(name) + 1] ?? "" : undefined);

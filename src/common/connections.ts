@@ -7,6 +7,7 @@ import { paths, type Env } from "./paths.ts";
 import { openStore } from "./store.ts";
 import { secretStore } from "./secrets.ts";
 import { reportConnections } from "./report.ts";
+import { personalAgentsHere } from "./device.ts";
 import { canvasSettings, listCanvasAccounts } from "../canvas/settings.ts";
 import { hadSavedSession } from "../canvas/run.ts";
 import { readIncident as canvasIncident } from "../canvas/health.ts";
@@ -46,6 +47,7 @@ function row(name: string, account: string, signedIn: boolean, incident: { error
 }
 
 export function personalConnections(env: Env, at = new Date().toISOString()): PersonalConnection[] {
+  if (!personalAgentsHere(env)) return [];
   const store = openStore(paths(env).dbFile);
   try {
     const canvas = listCanvasAccounts(env).map((label) => {

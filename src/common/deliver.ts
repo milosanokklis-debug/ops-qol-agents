@@ -1,10 +1,14 @@
 // Sends the outbox to POST /d/v1/tasks/upsert. A row is delivered only when the hub accepts it.
 // A refused body (4xx other than 401/403) stays pending with its error and the rest go on;
 // anything that means the hub or this device is not usable (network, 5xx, 401, 403) stops the run.
-import { deviceClient, HubError, type Lane } from "@ops-hub/client";
+import { deviceClient, HubError, type TaskInput } from "@ops-hub/client";
 import type { Store } from "./store.ts";
 import type { Env } from "./paths.ts";
 import { deviceLane, hubSettings, loadPrivateKey } from "./device.ts";
+
+/** This device's lane on a Task body.
+ * shortcut: the vendored client 0.2.0 types Lane without hub (the hub accepts it); drop the cast when the client is upgraded. */
+export const taskLane = (env: Env): TaskInput["lane"] => deviceLane(env) as TaskInput["lane"];
 
 export interface DeliverResult {
   delivered: number;
@@ -23,12 +27,11 @@ export async function deliver(store: Store, agent: string, env: Env, f: typeof f
   const hub = deviceClient({ baseUrl: url, deviceId, privateKey: key, fetch: f });
 
   // The hub ties a device to one lane, so every Task goes out in this user's lane.
-  const lane = deviceLane(env);
+  const lane = taskLane(env);
   let delivered = 0;
   for (const r of rows) {
     try {
-      // shortcut: the vendored client 0.2.0 types Lane without hub (the hub accepts it); drop the cast when the client is upgraded.
-      await hub.upsertTask({ ...r.body, lane: lane as Lane });
+      await hub.upsertTask({ ...r.body, lane });
       store.markDelivered(r.source, r.source_id, r.version);
       delivered++;
     } catch (e) {

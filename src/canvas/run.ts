@@ -6,7 +6,7 @@ import { paths, type Env } from "../common/paths.ts";
 import { openStore, type Store } from "../common/store.ts";
 import { sendFeedHealth } from "../common/report.ts";
 import { sendConnections } from "../common/connections.ts";
-import { deliver } from "../common/deliver.ts";
+import { deliver, taskLane } from "../common/deliver.ts";
 import { runModel, ModelError } from "../common/model.ts";
 import { openReader, type CollectedJson } from "./browser.ts";
 import { checkCounts, mapCourse, parseCourses } from "./parse.ts";
@@ -42,7 +42,7 @@ export async function readCanvas(env: Env, label = DEFAULT_LABEL, canvasUrl?: st
       await r.page.goto(`${s.canvasUrl}/courses/${c.id}/assignments`);
       checkResponses(r.page.json());
       await checkSignedIn(r.page, s.canvasUrl);
-      const m = mapCourse(c, r.page.json(), s.timeZone);
+      const m = mapCourse(c, r.page.json(), s.timeZone, taskLane(env));
       out.tasks.push(...m.tasks);
       out.assignments += m.assignments;
       out.unparsed += m.unparsed;
@@ -186,7 +186,7 @@ async function runLabel(label: string, store: Store | null, io: Io, loaded: Load
       const error = `Canvas is signed out; run ${login} (owner action)`;
       io.err(label === DEFAULT_LABEL ? error : `${label}: ${error}`);
       if (!store) return 0;
-      reportSignedOut(store, label, f);
+      reportSignedOut(store, label, taskLane(io.env), f);
       const d = await deliver(store, AGENT, io.env).catch(() => null);
       store.recordRun({ agent: AGENT, scope, started_at: started, finished_at: new Date().toISOString(), seen: 0, delivered: d?.delivered ?? 0, error, settings: loaded.source });
       await sendFeedHealth(store, s.feed, io.env, { error, items: 0 });
@@ -195,7 +195,7 @@ async function runLabel(label: string, store: Store | null, io: Io, loaded: Load
     const error = f.text;
     io.err(label === DEFAULT_LABEL ? error : `${label}: ${error}`);
     if (store) {
-      reportFailure(store, label, f);
+      reportFailure(store, label, taskLane(io.env), f);
       const d = await deliver(store, AGENT, io.env).catch(() => null);
       store.recordRun({ agent: AGENT, scope, started_at: started, finished_at: new Date().toISOString(), seen: 0, delivered: d?.delivered ?? 0, error, settings: loaded.source });
       await sendFeedHealth(store, s.feed, io.env, { error, items: 0 });
@@ -214,7 +214,7 @@ async function runLabel(label: string, store: Store | null, io: Io, loaded: Load
   }
   await estimate(read.tasks, store, io.env, loaded.settings.context_notes);
   for (const t of read.tasks) store.queue(AGENT, t);
-  reportRecovered(store, label);
+  reportRecovered(store, label, taskLane(io.env));
   const d = await deliver(store, AGENT, io.env);
   store.recordRun({ agent: AGENT, scope, started_at: started, finished_at: new Date().toISOString(), seen: read.tasks.length, delivered: d.delivered, error: d.error, settings: loaded.source });
   // Hub error details can echo a task's fields: keep only the part before the first colon.

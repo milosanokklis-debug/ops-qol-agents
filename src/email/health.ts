@@ -26,11 +26,11 @@ export function readIncident(store: Store, label: string): Incident | null {
   }
 }
 
-function task(i: Incident, status: "open" | "done"): TaskInput {
+function task(i: Incident, lane: TaskInput["lane"], status: "open" | "done"): TaskInput {
   return {
     source: "gmail",
     source_id: `feed-health:${i.mailbox}:${i.since}`,
-    lane: "personal",
+    lane,
     kind: "personal",
     title: `Email (${i.mailbox}) failed: ${i.error.slice(0, 120)}`,
     url: null,
@@ -52,16 +52,16 @@ function task(i: Incident, status: "open" | "done"): TaskInput {
   };
 }
 
-export function reportFailure(store: Store, label: string, error: string, cls: ErrorClass, at = new Date().toISOString()): void {
+export function reportFailure(store: Store, label: string, lane: TaskInput["lane"], error: string, cls: ErrorClass, at = new Date().toISOString()): void {
   const prev = readIncident(store, label);
   const i: Incident = { mailbox: label, since: prev?.since ?? at, runs_failed: (prev?.runs_failed ?? 0) + 1, error, error_class: cls, last_failed_at: at };
   store.setState(AGENT, incidentKey(label), JSON.stringify(i));
-  store.queue(AGENT, task(i, "open"));
+  store.queue(AGENT, task(i, lane, "open"));
 }
 
-export function reportRecovered(store: Store, label: string): void {
+export function reportRecovered(store: Store, label: string, lane: TaskInput["lane"]): void {
   const i = readIncident(store, label);
   if (!i) return;
-  store.queue(AGENT, task(i, "done"));
+  store.queue(AGENT, task(i, lane, "done"));
   store.setState(AGENT, incidentKey(label), null);
 }

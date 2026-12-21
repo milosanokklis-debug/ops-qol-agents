@@ -45,7 +45,7 @@ export function parseCourses(json: CollectedJson[]): Course[] {
 }
 
 /** Tasks from one course's assignment list: assignment_groups joined with students/submissions. */
-export function mapCourse(course: Course, json: CollectedJson[], tz: string): CourseResult {
+export function mapCourse(course: Course, json: CollectedJson[], tz: string, lane: TaskInput["lane"]): CourseResult {
   const base = `/api/v1/courses/${course.id}/`;
   const bodies = (what: string) => json.filter((j) => j.path.split("?")[0] === base + what && Array.isArray(j.body)).flatMap((j) => j.body as unknown[]);
   const subs = new Map<string, Obj>();
@@ -81,7 +81,7 @@ export function mapCourse(course: Course, json: CollectedJson[], tz: string): Co
       result.tasks.push({
         source: "canvas",
         source_id: `${ids.course}:${ids.assignment}`,
-        lane: "personal",
+        lane,
         kind: "homework",
         title: `${course.name}: ${a.name}`,
         url: a.html_url as string,

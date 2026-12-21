@@ -94,6 +94,11 @@ export function personalAgentsHere(env: Env): boolean {
   return deviceLane(env) === "personal";
 }
 
+/** The line a Canvas or email command prints outside the personal lane (exit 2). */
+export function notPersonalLine(env: Env, agent: "canvas" | "email"): string {
+  return `ops-pc ${agent}: ${agent === "canvas" ? "Canvas" : "Email"} runs only on personal-lane devices; this user is lane ${deviceLane(env)}`;
+}
+
 export async function initDevice(env: Env, opts: { force?: boolean; lane?: Lane } = {}): Promise<InitResult> {
   const secrets = secretStore(env);
   if (!opts.force && secrets.get(KEY_ACCOUNT)) {
