@@ -102,5 +102,5 @@ test("AC-6.5 courses with zero assignments in total fail with no assignments", (
 });
 
 test("a Task carries the lane it is given (the device's lane), not a fixed one", () => {
-  assert.ok(mapCourse(COURSE, coursePage(), TZ, "hub").tasks.every((t) => t.lane === "hub"));
+  assert.ok(mapCourse(COURSE, coursePage(), TZ, "work").tasks.every((t) => t.lane === "work"));
 });
