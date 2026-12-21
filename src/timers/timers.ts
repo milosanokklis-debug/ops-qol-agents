@@ -115,10 +115,11 @@ export function removePersonalUnits(env: Env): { removed: boolean; ok: boolean }
   const dir = unitDir(env);
   const left = PERSONAL_UNIT_FILES.filter((n) => existsSync(join(dir, n)));
   if (!left.length) return { removed: false, ok: true };
-  // A timer whose unit is already gone fails here; its files are removed all the same.
-  systemctl(env, ["disable", "--now", ...PERSONAL_AGENTS.map((a) => `ops-pc-${a}.timer`)]);
+  const d = systemctl(env, ["disable", "--now", ...PERSONAL_AGENTS.map((a) => `ops-pc-${a}.timer`)]);
+  // A timer whose unit is already gone fails here; that is not an error.
+  const disabled = d.ok || /does not exist|not loaded|not found/i.test(d.out);
   for (const n of left) rmSync(join(dir, n), { force: true });
-  return { removed: true, ok: systemctl(env, ["daemon-reload"]).ok };
+  return { removed: true, ok: systemctl(env, ["daemon-reload"]).ok && disabled };
 }
 
 export function systemctl(env: Env, args: string[]): { ok: boolean; out: string } {
