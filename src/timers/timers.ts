@@ -3,11 +3,12 @@
 // the defaults: Canvas 05:30, email 06:00 and 12:00, scholarship scout Mondays 07:00, local time).
 // The feeds talk to the hub directly; nothing here depends on the Cloudflare tunnel.
 import { spawnSync } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type { Io } from "../common/io.ts";
 import type { Env } from "../common/paths.ts";
-import { AGENTS, defaultsFor, readCache, validateSchedule, type AgentName, type AgentVersion, type Schedule } from "../common/agent-settings.ts";
+import { deviceLane, personalAgentsHere } from "../common/device.ts";
+import { AGENTS, defaultsFor, laneAgents, PERSONAL_AGENTS, readCache, validateSchedule, type AgentName, type AgentVersion, type Schedule } from "../common/agent-settings.ts";
 
 export const REPO = resolve(import.meta.dirname, "..", "..");
 export const BIN = join(REPO, "bin", "ops-pc");
@@ -69,12 +70,12 @@ export function appliedSettings(io: Io): Record<AgentName, AgentVersion> {
 }
 
 export function timerUnits(env: Env, applied?: Record<AgentName, AgentVersion>): Unit[] {
-  return AGENTS.map((a) => timerUnit(env, a, (applied?.[a] ?? defaultsFor(a)).schedule));
+  return laneAgents(env).map((a) => timerUnit(env, a, (applied?.[a] ?? defaultsFor(a)).schedule));
 }
 
 export function units(env: Env, applied?: Record<AgentName, AgentVersion>): Unit[] {
   const out: Unit[] = [];
-  for (const feed of AGENTS) {
+  for (const feed of laneAgents(env)) {
     out.push({
       name: `ops-pc-${feed}.service`,
       text: [
@@ -105,6 +106,21 @@ function syncUnits(env: Env): Unit[] {
   ];
 }
 
+export const PERSONAL_UNIT_FILES = PERSONAL_AGENTS.flatMap((a) => [`ops-pc-${a}.service`, `ops-pc-${a}.timer`]);
+
+/** Outside the personal lane only: disables the Canvas and email timers and deletes their unit files, then reloads.
+ * Nothing to do (no file left) is not a change. Never touches another ops-pc unit. */
+export function removePersonalUnits(env: Env): { removed: boolean; ok: boolean } {
+  if (personalAgentsHere(env)) return { removed: false, ok: true };
+  const dir = unitDir(env);
+  const left = PERSONAL_UNIT_FILES.filter((n) => existsSync(join(dir, n)));
+  if (!left.length) return { removed: false, ok: true };
+  // A timer whose unit is already gone fails here; its files are removed all the same.
+  systemctl(env, ["disable", "--now", ...PERSONAL_AGENTS.map((a) => `ops-pc-${a}.timer`)]);
+  for (const n of left) rmSync(join(dir, n), { force: true });
+  return { removed: true, ok: systemctl(env, ["daemon-reload"]).ok };
+}
+
 export function systemctl(env: Env, args: string[]): { ok: boolean; out: string } {
   const r = spawnSync("systemctl", ["--user", ...args], { env: env as NodeJS.ProcessEnv, encoding: "utf8" });
   return { ok: !r.error && r.status === 0, out: `${r.stdout ?? ""}${r.stderr ?? ""}`.trim() };
@@ -120,6 +136,8 @@ export async function timersCommand(args: string[], io: Io): Promise<number> {
       return 0;
     }
     const dir = unitDir(io.env);
+    const gone = removePersonalUnits(io.env);
+    if (gone.removed) io.out(`${gone.ok ? "removed" : "FAILED "} Canvas and email units (this user is lane ${deviceLane(io.env)})`);
     mkdirSync(dir, { recursive: true });
     for (const u of us) writeFileSync(join(dir, u.name), u.text);
     io.out(`Wrote ${us.length} units to ${dir}.`);
@@ -127,8 +145,8 @@ export async function timersCommand(args: string[], io: Io): Promise<number> {
       io.err("systemctl --user daemon-reload failed");
       return 1;
     }
-    let failed = false;
-    for (const feed of AGENTS) {
+    let failed = !gone.ok;
+    for (const feed of laneAgents(io.env)) {
       const name = `ops-pc-${feed}.timer`;
       // A paused feed keeps its unit file; its timer is only disabled.
       const paused = applied[feed].paused;

@@ -19,6 +19,7 @@ import {
   initDevice,
   isLane,
   loadPrivateKey,
+  personalAgentsHere,
   publicKeyOf,
   readConfig,
   userName,
@@ -27,8 +28,8 @@ import {
   type Lane,
 } from "../common/device.ts";
 import { DEFAULT_PORT } from "../concierge/server.ts";
-import { appliedSettings, lit, REPO, serviceLines, SYNC_TIMER, systemctl, unitDir, units, type Unit } from "../timers/timers.ts";
-import type { AgentName } from "../common/agent-settings.ts";
+import { appliedSettings, lit, PERSONAL_UNIT_FILES, removePersonalUnits, REPO, serviceLines, SYNC_TIMER, systemctl, unitDir, units, type Unit } from "../timers/timers.ts";
+import { laneAgents } from "../common/agent-settings.ts";
 
 const USAGE = "usage: ops-pc setup --lane personal|work|hub [--user-only] [--port <n>] [--dry-run]";
 /** Your Cloudflare zone: set OPS_PC_DOMAIN to it before the first setup (a saved concierge_host is never changed). */
@@ -288,8 +289,9 @@ class Setup {
   /** The feed timers on their applied schedules (the settings cache, else the defaults), this user's systemd --user. */
   timers() {
     const applied = appliedSettings(this.io);
+    this.removePersonalUnits();
     this.writeUnits("timers", units(this.env, applied));
-    for (const feed of Object.keys(applied) as AgentName[]) {
+    for (const feed of laneAgents(this.env)) {
       const name = `ops-pc-${feed}.timer`;
       const on = this.enabled(name);
       if (applied[feed].paused) {
@@ -300,6 +302,20 @@ class Setup {
     }
     if (this.enabled(SYNC_TIMER)) this.say("timers", `ok: ${SYNC_TIMER} enabled`);
     else this.change("timers", ["enable", "--now", SYNC_TIMER]);
+  }
+
+  /** Outside the personal lane, the Canvas and email units go. */
+  private removePersonalUnits() {
+    const left = PERSONAL_UNIT_FILES.filter((n) => existsSync(join(unitDir(this.env), n)));
+    if (personalAgentsHere(this.env) || !left.length) return;
+    if (this.a.dry) {
+      this.say("timers", `would remove ${left.join(" ")} (Canvas and email run only on personal-lane devices)`);
+      return;
+    }
+    const r = removePersonalUnits(this.env);
+    this.changes++;
+    this.say("timers", `${r.ok ? "removed" : "failed to fully remove"} ${left.join(" ")} (Canvas and email run only on personal-lane devices)`);
+    if (!r.ok) this.failed.push("timers");
   }
 
   /** The concierge's unit, its settings file (team and AUD, not secrets) and, once both are set, the service. */

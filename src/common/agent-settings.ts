@@ -7,9 +7,16 @@ import type { Io } from "./io.ts";
 import { paths, type Env } from "./paths.ts";
 import { signedFetch } from "./report.ts";
 import { DEFAULT_CANVAS_URL } from "../canvas/settings.ts";
+import { personalAgentsHere } from "./device.ts";
 
 export const AGENTS = ["canvas", "email", "scholarships"] as const;
 export type AgentName = (typeof AGENTS)[number];
+export const PERSONAL_AGENTS: readonly AgentName[] = ["canvas", "email"];
+
+/** The agents this device runs: Canvas and email only in the personal lane. */
+export function laneAgents(env: Env): AgentName[] {
+  return personalAgentsHere(env) ? [...AGENTS] : AGENTS.filter((a) => !PERSONAL_AGENTS.includes(a));
+}
 export const DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"] as const;
 
 export interface Schedule {
