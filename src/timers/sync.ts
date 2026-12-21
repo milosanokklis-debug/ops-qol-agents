@@ -12,7 +12,7 @@ import { signedFetch } from "../common/report.ts";
 import { AGENTS, defaultsFor, laneAgents, PERSONAL_AGENTS, validateAgent, writeCache, type AgentName } from "../common/agent-settings.ts";
 import { deviceLane, isLane, readConfig, writeConfig } from "../common/device.ts";
 import { validLabel } from "../email/mailboxes.ts";
-import { BIN, removePersonalUnits, systemctl, timerUnit, unitDir } from "./timers.ts";
+import { BIN, removePersonalUnits, serviceUnit, systemctl, timerUnit, unitDir, type Unit } from "./timers.ts";
 
 const STATE = "sync";
 const TIMEOUT_MS = 10_000;
@@ -44,14 +44,17 @@ function timerStatus(io: Io, agent: AgentName): { next_run_at: string | null; ti
   return { next_run_at: next ? new Date(Number(next[1]) * 1000).toISOString() : null, timer_state: state ? state[1] : "unknown" };
 }
 
-/** Writes the feed's timer unit when its text changed. True when it wrote. */
-function writeTimer(io: Io, agent: AgentName, schedule: Parameters<typeof timerUnit>[2]): boolean {
-  const u = timerUnit(io.env, agent, schedule);
-  const file = join(unitDir(io.env), u.name);
-  if (existsSync(file) && readFileSync(file, "utf8") === u.text) return false;
-  mkdirSync(unitDir(io.env), { recursive: true });
-  writeFileSync(file, u.text);
-  return true;
+/** Writes the feed's timer unit when its text changed, and its service unit when there is none. True when it wrote. */
+function writeUnits(io: Io, agent: AgentName, schedule: Parameters<typeof timerUnit>[2]): boolean {
+  const file = (u: Unit) => join(unitDir(io.env), u.name);
+  const timer = timerUnit(io.env, agent, schedule);
+  const service = serviceUnit(io.env, agent);
+  const todo: Unit[] = [];
+  if (!existsSync(file(service))) todo.push(service);
+  if (!existsSync(file(timer)) || readFileSync(file(timer), "utf8") !== timer.text) todo.push(timer);
+  if (todo.length) mkdirSync(unitDir(io.env), { recursive: true });
+  for (const u of todo) writeFileSync(file(u), u.text);
+  return todo.length > 0;
 }
 
 export async function syncCommand(io: Io): Promise<number> {
@@ -82,16 +85,16 @@ export async function syncCommand(io: Io): Promise<number> {
     writeConfig(io.env, { ...cfg, lane: body.lane });
     io.out(`sync: lane ${body.lane} (the hub's registered lane for this device)`);
   }
-  const agents = laneAgents(io.env);
+  const lane = deviceLane(io.env);
+  const agents = laneAgents(lane);
   const rows = (Array.isArray(body.agents) ? body.agents : []) as Record<string, unknown>[];
   const requests = (Array.isArray(body.run_requests) ? body.run_requests : []) as Record<string, unknown>[];
   const store = openStore(paths(io.env).dbFile);
   try {
     const gone = removePersonalUnits(io.env);
-    if (gone.removed) {
-      io.out(`sync: ${gone.ok ? "removed" : "could not fully remove"} the Canvas and email units (lane ${deviceLane(io.env)})`);
-      for (const a of PERSONAL_AGENTS) store.setState(STATE, `applied:${a}`, null);
-    }
+    if (gone.found.length) io.out(`sync: ${gone.ok ? "removed" : "could not fully remove"} the Canvas and email units (lane ${lane})`);
+    // Setup and timers install remove units too, so any sync that is or was outside personal forgets what it applied.
+    if (lane !== "personal" || (cfg.lane ?? lane) !== lane) for (const a of PERSONAL_AGENTS) store.setState(STATE, `applied:${a}`, null);
     let failed = !gone.ok;
     for (const agent of agents) {
       if (rows.some((x) => x?.agent === agent)) continue;
@@ -111,7 +114,7 @@ export async function syncCommand(io: Io): Promise<number> {
     failed ||= changed.failed;
     for (const q of requests) {
       if (isAgent(q?.agent) && !agents.includes(q.agent) && typeof q.id === "string") {
-        const note = `${q.agent} runs only on personal-lane devices; this user is lane ${deviceLane(io.env)}`;
+        const note = `${q.agent} runs only on personal-lane devices; this user is lane ${lane}`;
         io.out(`sync: ${q.action === "login" ? "login" : "run"} ${q.agent} ${q.id.slice(0, 64)} not started: ${note}`);
         failed = !(await postJson(io, `/d/v1/pc-agents/runs/${encodeURIComponent(q.id)}/result`, { ok: false, note })) || failed;
         continue;
@@ -147,7 +150,7 @@ function applyVersions(io: Io, store: Store, rows: Record<string, unknown>[]): {
       cacheFailed = true;
       continue;
     }
-    wrote = writeTimer(io, agent, v.schedule) || wrote;
+    wrote = writeUnits(io, agent, v.schedule) || wrote;
     todo.push({ agent, version: v.version!, paused: v.paused });
   }
   if (wrote && !systemctl(io.env, ["daemon-reload"]).ok) {

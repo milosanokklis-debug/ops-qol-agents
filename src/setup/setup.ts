@@ -19,7 +19,6 @@ import {
   initDevice,
   isLane,
   loadPrivateKey,
-  personalAgentsHere,
   publicKeyOf,
   readConfig,
   userName,
@@ -29,7 +28,7 @@ import {
 } from "../common/device.ts";
 import { DEFAULT_PORT } from "../concierge/server.ts";
 import { signedFetch } from "../common/report.ts";
-import { appliedSettings, lit, PERSONAL_UNIT_FILES, removePersonalUnits, REPO, serviceLines, SYNC_TIMER, systemctl, unitDir, units, type Unit } from "../timers/timers.ts";
+import { appliedSettings, lit, leftoverUnits, removePersonalUnits, REPO, serviceLines, SYNC_TIMER, systemctl, unitDir, units, type Unit } from "../timers/timers.ts";
 import { laneAgents } from "../common/agent-settings.ts";
 
 const USAGE = "usage: ops-pc setup --lane personal|work|hub [--user-only] [--port <n>] [--dry-run]";
@@ -303,8 +302,8 @@ class Setup {
   timers() {
     const applied = appliedSettings(this.io);
     this.removePersonalUnits();
-    this.writeUnits("timers", units(this.env, applied));
-    for (const feed of laneAgents(this.env)) {
+    this.writeUnits("timers", units(this.env, applied, this.a.lane));
+    for (const feed of laneAgents(this.a.lane)) {
       const name = `ops-pc-${feed}.timer`;
       const on = this.enabled(name);
       if (applied[feed].paused) {
@@ -318,8 +317,8 @@ class Setup {
   }
 
   private removePersonalUnits() {
-    const left = PERSONAL_UNIT_FILES.filter((n) => existsSync(join(unitDir(this.env), n)));
-    if (personalAgentsHere(this.env) || !left.length) return;
+    const left = leftoverUnits(this.env, this.a.lane);
+    if (!left.length) return;
     if (this.a.dry) {
       this.say("timers", `would remove ${left.join(" ")} (Canvas and email run only on personal-lane devices)`);
       return;
