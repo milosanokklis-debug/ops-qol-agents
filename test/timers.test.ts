@@ -178,3 +178,21 @@ test("lane personal: timers install keeps writing and enabling Canvas and email"
   for (const n of PERSONAL_UNITS) assert.ok(existsSync(join(dir, n)), n);
   assert.ok(!sys.calls().some((c) => c.startsWith("--user disable")), sys.calls().join("\n"));
 });
+
+for (const [why, out, rc] of [["the unit is already gone", "Failed to disable unit: Unit file ops-pc-canvas.timer does not exist.", 0], ["systemd is unreachable", "Failed to connect to bus: No such file or directory", 1]] as const) {
+  test(`lane hub: a failed disable because ${why} gives exit ${rc}`, async () => {
+    const t = testEnv();
+    const bin = join(t.root, "sysbin");
+    mkdirSync(bin);
+    writeFileSync(join(bin, "systemctl"), `#!/usr/bin/env bash\nif [ "$2" = disable ]; then echo "${out}" >&2; exit 1; fi\n`);
+    chmodSync(join(bin, "systemctl"), 0o755);
+    const env = { ...t.env, PATH: `${bin}:${t.env.PATH}` };
+    setLane(env, "hub");
+    const dir = join(t.env.HOME!, ".config", "systemd", "user");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "ops-pc-canvas.timer"), "old");
+    const r = await run(env, "install");
+    assert.equal(r.rc, rc, r.out + r.err);
+    assert.ok(!existsSync(join(dir, "ops-pc-canvas.timer")));
+  });
+}
