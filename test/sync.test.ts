@@ -216,12 +216,12 @@ test("step 7: a cache that cannot be written leaves that agent unapplied, applie
   assert.ok(!c.calls().some((x) => /enable --now ops-pc-(canvas|email|scholarships)\.timer/.test(x)), c.calls().join("\n"));
 });
 
-/** The sync answer carries `lane` (hub v3.91). */
+/** The sync answer carries `lane` (hub v3.91); a function is asked at each sync. */
 function answerLane(hub: FakeHub, lane: unknown) {
   const prev = hub.route;
   hub.route = (method, path, body) => {
     const r = prev(method, path, body);
-    return r && method === "GET" && path.startsWith("/d/v1/pc-agents/sync") ? [r[0], { ...(r[1] as object), lane }] : r;
+    return r && method === "GET" && path.startsWith("/d/v1/pc-agents/sync") ? [r[0], { ...(r[1] as object), lane: typeof lane === "function" ? lane() : lane }] : r;
   };
 }
 const laneOf = (c: Ctx) => JSON.parse(readFileSync(join(paths(c.env).configDir, "config.json"), "utf8")).lane;
@@ -269,25 +269,55 @@ test("v3.91: a sync answer without a valid lane leaves config.json as it is", as
   assert.ok(existsSync(join(c.dir, "ops-pc-canvas.timer")), "a personal device lost its Canvas timer");
 });
 
-test("v3.91: personal, then hub, then personal again: the Canvas and email timers come back", async () => {
+const leavePersonal = {
+  "sync removed the units": async (c: Ctx, hubLane: (l: string) => void) => {
+    hubLane("hub");
+    assert.equal((await sync(c)).rc, 0);
+  },
+  "timers install removed the units, then sync ran": async (c: Ctx, hubLane: (l: string) => void) => {
+    writeLane(c, "hub");
+    assert.equal(await main(["timers", "install"], captureIo(c.env)), 0);
+    hubLane("hub");
+    assert.equal((await sync(c)).rc, 0);
+  },
+  "timers install removed the units, no sync in between": async (c: Ctx) => {
+    writeLane(c, "hub");
+    assert.equal(await main(["timers", "install"], captureIo(c.env)), 0);
+  },
+};
+function writeLane(c: Ctx, lane: string) {
+  const f = join(paths(c.env).configDir, "config.json");
+  writeFileSync(f, JSON.stringify({ ...JSON.parse(readFileSync(f, "utf8")), lane }));
+}
+
+for (const [how, leave] of Object.entries(leavePersonal)) {
+  test(`v3.91: back to personal after ${how}: the Canvas and email timers and services come back`, async () => {
+    const c = await setup();
+    servePcAgents(c.hub, all);
+    let answered = "personal";
+    const hubLane = (l: string) => { answered = l; };
+    answerLane(c.hub, () => answered);
+    assert.equal((await sync(c)).rc, 0);
+    for (const n of PERSONAL_UNITS) assert.ok(existsSync(join(c.dir, n)), `${n} not written`);
+    await leave(c, hubLane);
+    for (const n of PERSONAL_UNITS) assert.ok(!existsSync(join(c.dir, n)), `${n} left behind`);
+    hubLane("personal");
+    const before = c.calls().length;
+    const r = await sync(c);
+    assert.equal(r.rc, 0, r.err);
+    assert.equal(laneOf(c), "personal");
+    for (const n of PERSONAL_UNITS) assert.ok(existsSync(join(c.dir, n)), `${n} not written again`);
+    assert.match(readFileSync(join(c.dir, "ops-pc-canvas.service"), "utf8"), /^ExecStart=.* canvas run$/m);
+    const calls = c.calls().slice(before);
+    for (const a of ["canvas", "email"]) assert.ok(calls.indexOf("--user daemon-reload") < calls.indexOf(`--user enable --now ops-pc-${a}.timer`) && calls.includes("--user daemon-reload"), calls.join("\n"));
+  });
+}
+
+test("sync leaves an existing service unit as it is", async () => {
   const c = await setup();
   servePcAgents(c.hub, all);
-  let lane = "personal";
-  answerLane(c.hub, undefined);
-  const prev = c.hub.route;
-  c.hub.route = (m, p, b) => {
-    const r = prev(m, p, b);
-    return r && m === "GET" && p.startsWith("/d/v1/pc-agents/sync") ? [r[0], { ...(r[1] as object), lane }] : r;
-  };
+  mkdirSync(c.dir, { recursive: true });
+  writeFileSync(join(c.dir, "ops-pc-canvas.service"), "installed");
   assert.equal((await sync(c)).rc, 0);
-  assert.ok(existsSync(join(c.dir, "ops-pc-canvas.timer")));
-  lane = "hub";
-  assert.equal((await sync(c)).rc, 0);
-  assert.ok(!existsSync(join(c.dir, "ops-pc-canvas.timer")));
-  lane = "personal";
-  const r = await sync(c);
-  assert.equal(r.rc, 0, r.err);
-  assert.equal(laneOf(c), "personal");
-  for (const n of ["ops-pc-canvas.timer", "ops-pc-email.timer"]) assert.ok(existsSync(join(c.dir, n)), `${n} not written again`);
-  assert.match(r.out, /canvas v1 applied/);
+  assert.equal(readFileSync(join(c.dir, "ops-pc-canvas.service"), "utf8"), "installed");
 });

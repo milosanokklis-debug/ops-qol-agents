@@ -193,6 +193,7 @@ for (const [why, out, rc] of [["the unit is already gone", "Failed to disable un
     writeFileSync(join(dir, "ops-pc-canvas.timer"), "old");
     const r = await run(env, "install");
     assert.equal(r.rc, rc, r.out + r.err);
+    assert.equal(existsSync(join(dir, "ops-pc-canvas.timer")), rc === 1, "kept only while the disable must be tried again");
     assert.ok(!existsSync(join(dir, "ops-pc-canvas.timer")));
   });
 }

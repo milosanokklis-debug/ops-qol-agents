@@ -360,6 +360,24 @@ test("setup outside personal: the timers step writes no Canvas or email unit and
   assert.match(again.out, /\b0 changes\b/);
 });
 
+for (const lane of ["hub", "work"]) {
+  test(`setup --lane ${lane} --dry-run plans no Canvas or email unit and lists old ones as "would remove"`, async () => {
+    const fresh = await setup(user("bob"), "--user-only", "--lane", lane, "--dry-run");
+    assert.equal(fresh.rc, 0, fresh.out + fresh.err);
+    assert.doesNotMatch(fresh.out, /ops-pc-(canvas|email)/);
+    assert.match(fresh.out, /would write .*ops-pc-scholarships\.timer/);
+
+    const b = user("carol");
+    assert.equal((await setup(b, "--user-only", "--lane", "personal")).rc, 0);
+    const r = await setup(b, "--user-only", "--lane", lane, "--dry-run");
+    assert.equal(r.rc, 0, r.out + r.err);
+    const lines = r.out.split("\n").filter((l) => /ops-pc-(canvas|email)/.test(l));
+    assert.equal(lines.length, 1, lines.join("\n"));
+    assert.match(lines[0], /would remove ops-pc-canvas\.service ops-pc-canvas\.timer ops-pc-email\.service ops-pc-email\.timer/);
+    assert.ok(existsSync(join(unitDir(b), "ops-pc-canvas.timer")), "a dry run removed a unit");
+  });
+}
+
 /** A registered alice (config lane personal) whose hub answers the sync with `lane`. */
 async function registered(lane: string) {
   const a = user("alice");
