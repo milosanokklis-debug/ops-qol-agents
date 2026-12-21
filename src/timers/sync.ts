@@ -9,9 +9,10 @@ import type { Io } from "../common/io.ts";
 import { paths } from "../common/paths.ts";
 import { openStore, type Store } from "../common/store.ts";
 import { signedFetch } from "../common/report.ts";
-import { AGENTS, defaultsFor, validateAgent, writeCache, type AgentName } from "../common/agent-settings.ts";
+import { AGENTS, defaultsFor, laneAgents, PERSONAL_AGENTS, validateAgent, writeCache, type AgentName } from "../common/agent-settings.ts";
+import { deviceLane, isLane, readConfig, writeConfig } from "../common/device.ts";
 import { validLabel } from "../email/mailboxes.ts";
-import { BIN, systemctl, timerUnit, unitDir } from "./timers.ts";
+import { BIN, removePersonalUnits, systemctl, timerUnit, unitDir } from "./timers.ts";
 
 const STATE = "sync";
 const TIMEOUT_MS = 10_000;
@@ -74,13 +75,25 @@ export async function syncCommand(io: Io): Promise<number> {
     io.err(`sync: hub answered ${r.status}`);
     return 1;
   }
-  const body = (await r.json()) as { agents?: unknown; run_requests?: unknown };
+  const body = (await r.json()) as { lane?: unknown; agents?: unknown; run_requests?: unknown };
+  // v3.91: the hub's registered lane is the source of truth; an older hub sends none.
+  const cfg = readConfig(io.env);
+  if (isLane(body.lane) && body.lane !== cfg.lane) {
+    writeConfig(io.env, { ...cfg, lane: body.lane });
+    io.out(`sync: lane ${body.lane} (the hub's registered lane for this device)`);
+  }
+  const agents = laneAgents(io.env);
   const rows = (Array.isArray(body.agents) ? body.agents : []) as Record<string, unknown>[];
   const requests = (Array.isArray(body.run_requests) ? body.run_requests : []) as Record<string, unknown>[];
   const store = openStore(paths(io.env).dbFile);
   try {
-    let failed = false;
-    for (const agent of AGENTS) {
+    const gone = removePersonalUnits(io.env);
+    if (gone.removed) {
+      io.out(`sync: ${gone.ok ? "removed" : "could not fully remove"} the Canvas and email units (lane ${deviceLane(io.env)})`);
+      for (const a of PERSONAL_AGENTS) store.setState(STATE, `applied:${a}`, null);
+    }
+    let failed = !gone.ok;
+    for (const agent of agents) {
       if (rows.some((x) => x?.agent === agent)) continue;
       const d = defaultsFor(agent);
       const seeded = await hub(io, "POST", "/d/v1/pc-agents/seed", { agent, settings: d.settings, schedule: d.schedule, paused: d.paused }).catch(() => null);
@@ -94,10 +107,18 @@ export async function syncCommand(io: Io): Promise<number> {
         }
       }
     }
-    const changed = applyVersions(io, store, rows);
+    const changed = applyVersions(io, store, rows.filter((x) => agents.includes(x?.agent as AgentName)));
     failed ||= changed.failed;
-    for (const q of requests) failed = !(await (q?.action === "login" ? startLogin(io, q) : startRun(io, q))) || failed;
-    failed = !(await reportStatus(io, store, changed.agents.length > 0)) || failed;
+    for (const q of requests) {
+      if (isAgent(q?.agent) && !agents.includes(q.agent) && typeof q.id === "string") {
+        const note = `${q.agent} runs only on personal-lane devices; this user is lane ${deviceLane(io.env)}`;
+        io.out(`sync: ${q.action === "login" ? "login" : "run"} ${q.agent} ${q.id.slice(0, 64)} not started: ${note}`);
+        failed = !(await postJson(io, `/d/v1/pc-agents/runs/${encodeURIComponent(q.id)}/result`, { ok: false, note })) || failed;
+        continue;
+      }
+      failed = !(await (q?.action === "login" ? startLogin(io, q) : startRun(io, q))) || failed;
+    }
+    failed = !(await reportStatus(io, store, agents, changed.agents.length > 0)) || failed;
     return failed ? 1 : 0;
   } finally {
     store.close();
@@ -190,14 +211,14 @@ async function startLogin(io: Io, q: Record<string, unknown>): Promise<boolean> 
 }
 
 /** Reports each timer when something was applied, or every 30 minutes. */
-async function reportStatus(io: Io, store: Store, changed: boolean): Promise<boolean> {
+async function reportStatus(io: Io, store: Store, agents: AgentName[], changed: boolean): Promise<boolean> {
   const last = Number(store.getState(STATE, "status_at") ?? 0);
   if (!changed && Date.now() - last < STATUS_EVERY_MS) return true;
-  const agents = AGENTS.map((agent) => {
+  const report = agents.map((agent) => {
     const applied = Number(store.getState(STATE, `applied:${agent}`));
     return { agent, applied_version: applied > 0 ? applied : null, ...timerStatus(io, agent) };
   });
-  const ok = await postJson(io, "/d/v1/pc-agents/status", { agents });
+  const ok = await postJson(io, "/d/v1/pc-agents/status", { agents: report });
   if (ok) store.setState(STATE, "status_at", String(Date.now()));
   return ok;
 }
