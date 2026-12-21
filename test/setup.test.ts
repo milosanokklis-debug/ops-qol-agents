@@ -5,7 +5,8 @@ import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, st
 import { createServer, type Server } from "node:net";
 import { dirname, join, resolve } from "node:path";
 import { main } from "../src/cli.ts";
-import { loadPrivateKey, setDevice } from "../src/common/device.ts";
+import { loadPrivateKey, publicKeyOf, setDevice } from "../src/common/device.ts";
+import { startFakeHub, servePcAgents } from "./helpers/fake-hub.ts";
 import { testEnv, captureIo, type TestEnv } from "./helpers/env.ts";
 
 const REPO = resolve(import.meta.dirname, "..");
@@ -185,10 +186,10 @@ test("AC-3.4 install.sh runs the same setup (dry run through the wrapper)", () =
   assert.match(help.stdout, /--user-only/);
 });
 
-test("AC-3.5 a registered device keeps its lane: another --lane is refused", async () => {
+test("AC-3.5 a registered device keeps its lane: another --lane is refused (hub unreachable)", async () => {
   const a = user("alice");
   assert.equal((await setup(a, "--lane", "personal")).rc, 0);
-  setDevice(a.env, "dev-a");
+  setDevice(a.env, "dev-a", "http://127.0.0.1:9");
   const before = snapshot(a.env.OPS_PC_HOME!);
   const r = await setup(a, "--lane", "work");
   assert.equal(r.rc, 2, r.out + r.err);
@@ -357,4 +358,39 @@ test("setup outside personal: the timers step writes no Canvas or email unit and
   assert.ok(!calls.some((c) => /enable --now ops-pc-(canvas|email)/.test(c)), calls.join("\n"));
   const again = await setup(b, "--user-only", "--lane", "hub");
   assert.match(again.out, /\b0 changes\b/);
+});
+
+/** A registered alice (config lane personal) whose hub answers the sync with `lane`. */
+async function registered(lane: string) {
+  const a = user("alice");
+  assert.equal((await setup(a, "--lane", "personal")).rc, 0);
+  const hub = await startFakeHub({ id: "dev-a", publicKey: await publicKeyOf(loadPrivateKey(a.env)!) });
+  after(hub.close);
+  servePcAgents(hub, () => []);
+  const prev = hub.route;
+  hub.route = (m, p, b) => {
+    const r = prev(m, p, b);
+    return r && m === "GET" ? [r[0], { ...(r[1] as object), lane }] : r;
+  };
+  setDevice(a.env, "dev-a", hub.url);
+  return { a, hub };
+}
+
+test("v3.91: setup --lane hub follows the hub when it has this device as lane hub", async () => {
+  const { a, hub } = await registered("hub");
+  const r = await setup(a, "--lane", "hub");
+  assert.equal(r.rc, 0, r.out + r.err);
+  assert.equal(config(a).lane, "hub");
+  assert.ok(hub.requests.every((q) => q.method === "GET" && !q.path.includes("login")), JSON.stringify(hub.requests));
+  assert.ok(!existsSync(join(unitDir(a), "ops-pc-canvas.timer")), "the Canvas timer stayed on lane hub");
+});
+
+test("v3.91: setup --lane hub stops when the hub has this device as lane personal", async () => {
+  const { a } = await registered("personal");
+  const before = snapshot(a.env.OPS_PC_HOME!);
+  const r = await setup(a, "--lane", "hub");
+  assert.equal(r.rc, 2, r.out + r.err);
+  assert.match(r.out, /the hub has this device \(dev-a\) as lane personal/);
+  assert.match(r.out, /re-register.*as lane hub.*website/);
+  assert.deepEqual(snapshot(a.env.OPS_PC_HOME!), before);
 });
