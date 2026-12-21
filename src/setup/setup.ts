@@ -317,7 +317,6 @@ class Setup {
     else this.change("timers", ["enable", "--now", SYNC_TIMER]);
   }
 
-  /** Outside the personal lane, the Canvas and email units go. */
   private removePersonalUnits() {
     const left = PERSONAL_UNIT_FILES.filter((n) => existsSync(join(unitDir(this.env), n)));
     if (personalAgentsHere(this.env) || !left.length) return;
