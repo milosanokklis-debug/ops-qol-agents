@@ -221,7 +221,7 @@ function answerLane(hub: FakeHub, lane: unknown) {
   const prev = hub.route;
   hub.route = (method, path, body) => {
     const r = prev(method, path, body);
-    return method === "GET" && path.startsWith("/d/v1/pc-agents/sync") ? [r[0], { ...(r[1] as object), lane }] : r;
+    return r && method === "GET" && path.startsWith("/d/v1/pc-agents/sync") ? [r[0], { ...(r[1] as object), lane }] : r;
   };
 }
 const laneOf = (c: Ctx) => JSON.parse(readFileSync(join(paths(c.env).configDir, "config.json"), "utf8")).lane;
@@ -254,6 +254,7 @@ test("v3.91: the hub says lane hub: config follows, Canvas and email units go, n
   assert.ok(!c.calls().some((x) => x.startsWith("systemd-run")), c.calls().join("\n"));
   assert.ok(c.calls().includes("--user start --no-block ops-pc-scholarships.service"), c.calls().join("\n"));
   for (const id of ["rq-c", "rq-e", "lg-c"]) assert.match(r.out, new RegExp(`^sync: .*${id}.*not started.*lane hub`, "m"));
+  for (const id of ["rq-c", "rq-e", "lg-c"]) assert.equal((posts(c, new RegExp(`/runs/${id}/result$`))[0]?.body as { ok?: boolean } | undefined)?.ok, false, id);
 });
 
 test("v3.91: a sync answer without a valid lane leaves config.json as it is", async () => {
