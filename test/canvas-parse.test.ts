@@ -26,7 +26,7 @@ test("AC-6.1 two courses from dashboard cards", () => {
 });
 
 test("AC-6.2 each published assignment maps to a Task with the contract fields", () => {
-  const r = mapCourse(COURSE, coursePage(), TZ);
+  const r = mapCourse(COURSE, coursePage(), TZ, "personal");
   const t = byId(r).get("101:2001");
   assert.deepEqual(t, {
     source: "canvas",
@@ -44,7 +44,7 @@ test("AC-6.2 each published assignment maps to a Task with the contract fields",
 });
 
 test("AC-6.2 an unpublished assignment is skipped, a link without both ids is counted unparsed", () => {
-  const r = mapCourse(COURSE, coursePage(), TZ);
+  const r = mapCourse(COURSE, coursePage(), TZ, "personal");
   const ids = [...byId(r).keys()].sort();
   assert.deepEqual(ids, ["101:2001", "101:2002", "101:2003", "101:2005", "101:2008"]);
   assert.equal(r.assignments, 8);
@@ -54,12 +54,12 @@ test("AC-6.2 an unpublished assignment is skipped, a link without both ids is co
 test("AC-6.2 source_id comes from the link, not from the JSON ids", () => {
   const groups = fx("assignment-groups") as { assignments: { id: number; html_url: string }[] }[];
   groups[0].assignments[0].html_url = "https://canvas.example.test/courses/555/assignments/777";
-  const r = mapCourse(COURSE, [cj("GET", "/api/v1/courses/101/assignment_groups", groups), cj("GET", "/api/v1/courses/101/students/submissions", fx("submissions"))], TZ);
+  const r = mapCourse(COURSE, [cj("GET", "/api/v1/courses/101/assignment_groups", groups), cj("GET", "/api/v1/courses/101/students/submissions", fx("submissions"))], TZ, "personal");
   assert.ok(byId(r).has("555:777"), [...byId(r).keys()].join(","));
 });
 
 test("AC-6.3 due_at offsets on both sides of the 2026-11-01 DST change convert to the right UTC instant", () => {
-  const r = byId(mapCourse(COURSE, coursePage(), TZ));
+  const r = byId(mapCourse(COURSE, coursePage(), TZ, "personal"));
   assert.equal(r.get("101:2001")?.due_at, "2026-11-01T03:59:00.000Z", "EDT -04:00");
   assert.equal(r.get("101:2002")?.due_at, "2026-11-03T04:59:00.000Z", "EST -05:00");
   assert.equal(r.get("101:2005")?.due_at, "2026-12-01T04:59:00.000Z", "Z");
@@ -74,20 +74,20 @@ test("AC-6.3 a due date with no zone is read in the profile time zone, across th
 });
 
 test("AC-6.4 submitted_at, excused, submitted, graded and pending_review are done; unsubmitted is open", () => {
-  const r = byId(mapCourse(COURSE, coursePage(), TZ));
+  const r = byId(mapCourse(COURSE, coursePage(), TZ, "personal"));
   assert.equal(r.get("101:2001")?.status, "open", "unsubmitted");
   assert.equal(r.get("101:2002")?.status, "done", "submitted with submitted_at");
   assert.equal(r.get("101:2003")?.status, "done", "graded");
   assert.equal(r.get("101:2005")?.status, "done", "excused");
   assert.equal(r.get("101:2008")?.status, "done", "pending_review");
   const subs = [{ id: 1, assignment_id: 2001, workflow_state: "unsubmitted", submitted_at: "2026-10-30T10:00:00Z", excused: null }];
-  assert.equal(byId(mapCourse(COURSE, coursePage(subs), TZ)).get("101:2001")?.status, "done", "submitted_at alone");
+  assert.equal(byId(mapCourse(COURSE, coursePage(subs), TZ, "personal")).get("101:2001")?.status, "done", "submitted_at alone");
 });
 
 test("AC-6.4 an assignment with no submission info produces no Task and is counted unparsed", () => {
-  const r = mapCourse(COURSE, coursePage(), TZ);
+  const r = mapCourse(COURSE, coursePage(), TZ, "personal");
   assert.ok(!byId(r).has("101:2007"));
-  const none = mapCourse(COURSE, coursePage(null), TZ);
+  const none = mapCourse(COURSE, coursePage(null), TZ, "personal");
   assert.equal(none.tasks.length, 0, "no submissions response at all");
   assert.equal(none.unparsed, 7, "every published assignment");
 });
@@ -99,4 +99,8 @@ test("AC-6.5 zero courses fails with no courses", () => {
 test("AC-6.5 courses with zero assignments in total fail with no assignments", () => {
   assert.throws(() => checkCounts(2, 0), (e: unknown) => e instanceof ParseError && /no assignments/.test(e.message));
   assert.doesNotThrow(() => checkCounts(2, 1));
+});
+
+test("a Task carries the lane it is given (the device's lane), not a fixed one", () => {
+  assert.ok(mapCourse(COURSE, coursePage(), TZ, "hub").tasks.every((t) => t.lane === "hub"));
 });

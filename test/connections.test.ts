@@ -2,8 +2,8 @@
 // account label, with a local state (session file or refresh token, open incident). Never a token or cookie.
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, writeFileSync } from "node:fs";
-import { dirname } from "node:path";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { main } from "../src/cli.ts";
 import { loadPrivateKey, publicKeyOf, setDevice } from "../src/common/device.ts";
 import { paths } from "../src/common/paths.ts";
@@ -94,4 +94,16 @@ test("--report with a damaged canvas-accounts.json still exits 0 with one stderr
   assert.equal(r.rc, 0);
   assert.match(r.err, /canvas-accounts\.json/);
   assert.equal(hub.reports.filter((x) => x.path === "/d/v1/connections").length, 0);
+});
+
+test("lane hub: --json prints [] and --report posts an empty list (clearing this device's ops-pc rows)", async () => {
+  const { env, hub } = await setup();
+  const cfg = join(paths(env).configDir, "config.json");
+  writeFileSync(cfg, JSON.stringify({ ...JSON.parse(readFileSync(cfg, "utf8")), lane: "hub" }));
+  const r = await run(env, "--json");
+  assert.equal(r.rc, 0, r.err);
+  assert.deepEqual(JSON.parse(r.out), []);
+  assert.equal((await run(env, "--report")).rc, 0);
+  const posts = hub.reports.filter((x) => x.path === "/d/v1/connections");
+  assert.deepEqual(posts.map((p) => p.body), [{ source: "ops-pc", connections: [] }]);
 });
