@@ -1,4 +1,4 @@
-// `ops-pc setup --lane personal|work [--user-only] [--port <n>] [--dry-run]` (./install.sh runs it).
+// `ops-pc setup --lane personal|work|hub [--user-only] [--port <n>] [--dry-run]` (./install.sh runs it).
 // Sets up the OS user who runs it, like ops-controller's install.sh: everything lives under that user's home and
 // keychain and runs as systemd --user units. A new PC is just its first user; --user-only adds a user to a PC that
 // is already set up. Each step checks first and is skipped when done, so a second run changes nothing.
@@ -30,7 +30,7 @@ import { DEFAULT_PORT } from "../concierge/server.ts";
 import { appliedSettings, lit, REPO, serviceLines, SYNC_TIMER, systemctl, unitDir, units, type Unit } from "../timers/timers.ts";
 import type { AgentName } from "../common/agent-settings.ts";
 
-const USAGE = "usage: ops-pc setup --lane personal|work [--user-only] [--port <n>] [--dry-run]";
+const USAGE = "usage: ops-pc setup --lane personal|work|hub [--user-only] [--port <n>] [--dry-run]";
 /** Your Cloudflare zone: set OPS_PC_DOMAIN to it before the first setup (a saved concierge_host is never changed). */
 const domainOf = (env: Env): string => (/^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$/i.test(env.OPS_PC_DOMAIN ?? "") ? (env.OPS_PC_DOMAIN as string) : "example.com");
 const TUNNEL = "this PC's tunnel (my-pc-tunnel on my-pc, work-pc-tunnel on the work PC)";
@@ -74,7 +74,7 @@ function parse(argv: string[]): Args | string {
     else if (a === "--dry-run") dry = true;
     else return `unknown argument ${a}`;
   }
-  if (!isLane(lane)) return "--lane personal|work is required";
+  if (!isLane(lane)) return "--lane personal|work|hub is required";
   return { lane, userOnly, dry, port };
 }
 

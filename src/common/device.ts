@@ -9,7 +9,7 @@ import { secretStore } from "./secrets.ts";
 
 export const DEFAULT_HUB_URL = "https://hub.example.com";
 export const KEY_ACCOUNT = "device-key";
-export const LANES = ["personal", "work"] as const;
+export const LANES = ["personal", "work", "hub"] as const;
 export type Lane = (typeof LANES)[number];
 
 export interface HubSettings {
@@ -85,8 +85,13 @@ export function deviceName(env: Env): string {
 export function deviceLane(env: Env): Lane {
   const l = readConfig(env).lane;
   if (l === undefined) return "personal";
-  if (!isLane(l)) throw new Error(`${configFile(env)}: lane must be personal or work, not ${JSON.stringify(l)}`);
+  if (!isLane(l)) throw new Error(`${configFile(env)}: lane must be personal, work or hub, not ${JSON.stringify(l)}`);
   return l;
+}
+
+/** Canvas and email agents (timers, sign-ins, health, connections, commands) run only on personal-lane devices. */
+export function personalAgentsHere(env: Env): boolean {
+  return deviceLane(env) === "personal";
 }
 
 export async function initDevice(env: Env, opts: { force?: boolean; lane?: Lane } = {}): Promise<InitResult> {

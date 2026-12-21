@@ -14,8 +14,8 @@ import { migrateLegacy } from "./common/paths.ts";
 import { connectionsCommand } from "./common/connections.ts";
 
 const USAGE = `usage: ops-pc <agent> <command>
-  setup --lane personal|work [--user-only] [--port <n>] [--dry-run]   (the same as ./install.sh)
-  device init [--force] [--lane personal|work] | set <id> [--url <hub url>] | show
+  setup --lane personal|work|hub [--user-only] [--port <n>] [--dry-run]   (the same as ./install.sh)
+  device init [--force] [--lane personal|work|hub] | set <id> [--url <hub url>] | show
   canvas login [<label>] | probe [<label>] | run [--print] | status
   email setup-client | login <label> | run [--print] | status
   connections [--json] [--report]   (the Canvas and email accounts' sign-in state; --report sends it to the hub)
