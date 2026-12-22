@@ -1,4 +1,4 @@
-// `ops-pc setup --lane personal|work [--user-only] [--port <n>] [--dry-run]` (./install.sh runs it).
+// `ops-pc setup --lane personal|work|hub [--user-only] [--port <n>] [--dry-run]` (./install.sh runs it).
 // Sets up the OS user who runs it, like ops-controller's install.sh: everything lives under that user's home and
 // keychain and runs as systemd --user units. A new PC is just its first user; --user-only adds a user to a PC that
 // is already set up. Each step checks first and is skipped when done, so a second run changes nothing.
@@ -27,10 +27,11 @@ import {
   type Lane,
 } from "../common/device.ts";
 import { DEFAULT_PORT } from "../concierge/server.ts";
-import { appliedSettings, lit, REPO, serviceLines, SYNC_TIMER, systemctl, unitDir, units, type Unit } from "../timers/timers.ts";
-import type { AgentName } from "../common/agent-settings.ts";
+import { signedFetch } from "../common/report.ts";
+import { appliedSettings, lit, leftoverUnits, removePersonalUnits, REPO, serviceLines, SYNC_TIMER, systemctl, unitDir, units, type Unit } from "../timers/timers.ts";
+import { laneAgents } from "../common/agent-settings.ts";
 
-const USAGE = "usage: ops-pc setup --lane personal|work [--user-only] [--port <n>] [--dry-run]";
+const USAGE = "usage: ops-pc setup --lane personal|work|hub [--user-only] [--port <n>] [--dry-run]";
 /** Your Cloudflare zone: set OPS_PC_DOMAIN to it before the first setup (a saved concierge_host is never changed). */
 const domainOf = (env: Env): string => (/^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$/i.test(env.OPS_PC_DOMAIN ?? "") ? (env.OPS_PC_DOMAIN as string) : "example.com");
 const TUNNEL = "this PC's tunnel (my-pc-tunnel on my-pc, work-pc-tunnel on the work PC)";
@@ -74,7 +75,7 @@ function parse(argv: string[]): Args | string {
     else if (a === "--dry-run") dry = true;
     else return `unknown argument ${a}`;
   }
-  if (!isLane(lane)) return "--lane personal|work is required";
+  if (!isLane(lane)) return "--lane personal|work|hub is required";
   return { lane, userOnly, dry, port };
 }
 
@@ -152,7 +153,7 @@ class Setup {
     const mode = this.a.userOnly ? "user-only (this PC is already set up)" : "full (first user on this PC)";
     this.io.out(`setup: user ${userName(this.env)}, lane ${this.a.lane}, mode ${mode}${this.a.dry ? ", dry run: nothing changes" : ""}`);
     try {
-      this.checkLane();
+      await this.checkLane();
       this.prereqs();
       const cfg = await this.config();
       await this.device();
@@ -173,11 +174,23 @@ class Setup {
     return this.failed.length ? 1 : 0;
   }
 
-  /** A registered device keeps its lane: changing it means registering a new device. */
-  checkLane() {
+  /** A registered device keeps the lane the hub has it in: setup follows the hub, else changing it means a new device. */
+  async checkLane() {
     const id = hubSettings(this.env).deviceId;
     const lane = deviceLane(this.env);
     if (id && lane !== this.a.lane) {
+      const hubLane = await registeredLane(this.env, this.io);
+      if (hubLane === this.a.lane) {
+        this.say("lane", `the hub has this device as lane ${hubLane}; this user's lane follows it (was ${lane})`);
+        return;
+      }
+      if (hubLane) {
+        throw new Stop(
+          2,
+          `the hub has this device (${id}) as lane ${hubLane}, not ${this.a.lane}; re-register it as lane ${this.a.lane} on the website (Devices), ` +
+            `or run setup with --lane ${hubLane}`,
+        );
+      }
       throw new Stop(
         2,
         `this user is registered as lane ${lane} (device ${id}); a new lane needs a new device: ` +
@@ -288,8 +301,9 @@ class Setup {
   /** The feed timers on their applied schedules (the settings cache, else the defaults), this user's systemd --user. */
   timers() {
     const applied = appliedSettings(this.io);
-    this.writeUnits("timers", units(this.env, applied));
-    for (const feed of Object.keys(applied) as AgentName[]) {
+    this.removePersonalUnits();
+    this.writeUnits("timers", units(this.env, applied, this.a.lane));
+    for (const feed of laneAgents(this.a.lane)) {
       const name = `ops-pc-${feed}.timer`;
       const on = this.enabled(name);
       if (applied[feed].paused) {
@@ -300,6 +314,19 @@ class Setup {
     }
     if (this.enabled(SYNC_TIMER)) this.say("timers", `ok: ${SYNC_TIMER} enabled`);
     else this.change("timers", ["enable", "--now", SYNC_TIMER]);
+  }
+
+  private removePersonalUnits() {
+    const left = leftoverUnits(this.env, this.a.lane);
+    if (!left.length) return;
+    if (this.a.dry) {
+      this.say("timers", `would remove ${left.join(" ")} (Canvas and email run only on personal-lane devices)`);
+      return;
+    }
+    const r = removePersonalUnits(this.env);
+    this.changes++;
+    this.say("timers", `${r.ok ? "removed" : "failed to fully remove"} ${left.join(" ")} (Canvas and email run only on personal-lane devices)`);
+    if (!r.ok) this.failed.push("timers");
   }
 
   /** The concierge's unit, its settings file (team and AUD, not secrets) and, once both are set, the service. */
@@ -399,6 +426,24 @@ function conciergeUnit(env: Env, envFile: string): Unit {
       "",
     ].join("\n"),
   };
+}
+
+/** The lane the hub has this device in (its pc-agents sync, reading one agent so nothing is claimed); null when it cannot say. */
+async function registeredLane(env: Env, io: Io): Promise<Lane | null> {
+  try {
+    const r = await signedFetch(env, "GET", "/d/v1/pc-agents/sync?agent=scholarships", null, io.fetch, 10_000);
+    if (!r?.ok) {
+      await r?.body?.cancel();
+      io.out(`[lane] the hub did not say this device's lane (${r ? `answered ${r.status}` : "no device key or id"})`);
+      return null;
+    }
+    const lane = ((await r.json()) as { lane?: unknown }).lane;
+    if (!isLane(lane)) io.out("[lane] the hub did not say this device's lane (an older hub)");
+    return isLane(lane) ? lane : null;
+  } catch (e) {
+    io.out(`[lane] could not ask the hub for this device's lane (${(e as Error).name})`);
+    return null;
+  }
 }
 
 function probe(env: Env, tool: string, args: string[]): { ok: boolean; out: string } {

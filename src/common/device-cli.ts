@@ -8,7 +8,7 @@ export async function deviceCommand(args: string[], io: Io): Promise<number> {
     const i = rest.findIndex((a) => a === "--lane" || a.startsWith("--lane="));
     const lane = i < 0 ? undefined : rest[i].startsWith("--lane=") ? rest[i].slice(7) : rest[i + 1];
     if (i >= 0 && !isLane(lane)) {
-      io.err("--lane must be personal or work");
+      io.err("--lane must be personal, work or hub");
       return 2;
     }
     const r = await initDevice(io.env, { force: rest.includes("--force"), lane: isLane(lane) ? lane : undefined });
@@ -46,7 +46,7 @@ export async function deviceCommand(args: string[], io: Io): Promise<number> {
     if (key) io.out(`private key stored in: ${keyLocation(io.env)}`);
     return 0;
   }
-  io.err("usage: ops-pc device init [--force] [--lane personal|work] | set <id> [--url <hub url>] | show");
+  io.err("usage: ops-pc device init [--force] [--lane personal|work|hub] | set <id> [--url <hub url>] | show");
   return 2;
 }
 

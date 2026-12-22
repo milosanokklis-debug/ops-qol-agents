@@ -7,7 +7,7 @@ import { paths } from "../common/paths.ts";
 import { openStore, type Store } from "../common/store.ts";
 import { sendFeedHealth } from "../common/report.ts";
 import { sendConnections } from "../common/connections.ts";
-import { deliver } from "../common/deliver.ts";
+import { deliver, taskLane } from "../common/deliver.ts";
 import { deliverSends } from "../common/sends.ts";
 import { accessToken, SignInAgainError, TokenError } from "./oauth.ts";
 import { gmailClient, GmailError, type GmailThread } from "./gmail.ts";
@@ -53,13 +53,13 @@ export function threadUrl(m: Mailbox, threadId: string): string {
   return `https://mail.google.com/mail/?authuser=${encodeURIComponent(m.address)}#all/${threadId}`;
 }
 
-export function toTask(m: Mailbox, t: GmailThread, v: Verdict): TaskInput {
+export function toTask(m: Mailbox, t: GmailThread, v: Verdict, lane: TaskInput["lane"]): TaskInput {
   const first = t.messages[0];
   const sender = (t.messages.find((x) => !x.sent) ?? first)?.from ?? "";
   return {
     source: "gmail",
     source_id: t.id,
-    lane: "personal",
+    lane,
     kind: "email",
     title: first?.subject?.trim() || "(no subject)",
     url: threadUrl(m, t.id),
@@ -102,7 +102,7 @@ async function readMailbox(m: Mailbox, store: Store, io: Io, since: number, s: E
   const kept = threads
     .map((t) => ({ t, v: verdicts.get(t.id)! }))
     .filter(({ v }) => v.class !== "ignore")
-    .map(({ t, v }) => ({ task: toTask(m, t, v), verdict: v }));
+    .map(({ t, v }) => ({ task: toTask(m, t, v, taskLane(io.env)), verdict: v }));
   return { seen: ids.length, kept, replied };
 }
 
@@ -150,7 +150,7 @@ async function runMailboxes(args: string[], io: Io): Promise<number> {
         io.err(`${m.label}: ${error}`);
         if (!print) {
           store.recordRun({ agent: AGENT, scope: m.label, started_at: started.toISOString(), finished_at: new Date().toISOString(), seen: 0, delivered: 0, error, settings: loaded.source });
-          reportFailure(store, m.label, error, classifyError(e));
+          reportFailure(store, m.label, taskLane(io.env), error, classifyError(e));
           await sendFeedHealth(store, mailboxFeed(m), io.env, { error });
         }
         continue;
@@ -194,9 +194,9 @@ async function runMailboxes(args: string[], io: Io): Promise<number> {
       if (error) {
         failedLabels.push(m.label);
         io.err(`${m.label}: ${error}; ${d.pending} pending for the next run`);
-        reportFailure(store, m.label, error, "unknown");
+        reportFailure(store, m.label, taskLane(io.env), error, "unknown");
       } else {
-        reportRecovered(store, m.label);
+        reportRecovered(store, m.label, taskLane(io.env));
       }
       await sendFeedHealth(store, mailboxFeed(m), io.env, { error, items: r.seen });
     }

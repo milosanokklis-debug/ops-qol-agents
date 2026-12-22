@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Set up this OS user for ops-qol-agents (a new PC is just its first user).
 #
-#   ./install.sh --lane personal|work [--user-only] [--port <n>] [--dry-run]
+#   ./install.sh --lane personal|work|hub [--user-only] [--port <n>] [--dry-run]
 #
 # The same as `bin/ops-pc setup` (src/setup/setup.ts). Each step is skipped when already done: npm packages, this
 # user's config (~/.config/ops-qol-agents: lane, concierge port and hostname), the device key (your keychain), the feed

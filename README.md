@@ -41,14 +41,18 @@ What it does, in order:
    `concierge-<user>.example.com`. A saved port and hostname are kept on later runs. Setup only sees ports that
    are bound now, so when two extra users set up before either concierge runs, give the second one `--port <n>`.
 4. the device key (your keychain) and the registration you do on the website.
-5. the feed timers, `systemctl --user`: Canvas 05:30, email 06:00 and 12:00, scout Mondays 07:00 (local time).
+5. the feed timers, `systemctl --user`: Canvas 05:30, email 06:00 and 12:00 (both personal lane only), scout Mondays
+   07:00 (local time).
 6. the concierge's unit and `concierge.env` (Access team and AUD); the service starts once both are set.
 7. linger, so the timers and the concierge run while you are logged out.
 8. the tunnel route: already there for the first user; for another user, a `next:` line with the dashboard route.
 
-Flags: `--lane personal|work` (required), `--user-only`, `--port <n>` (pick the concierge port yourself),
-`--dry-run`. A registered device keeps its lane: setup refuses another `--lane` (a new lane is a new device:
-`ops-pc device init --force --lane <lane>`, register it, run setup with the new lane).
+Flags: `--lane personal|work|hub` (required), `--user-only`, `--port <n>` (pick the concierge port yourself),
+`--dry-run`. Canvas and email run only on personal-lane devices; on work and hub, setup removes their timers.
+For a registered device the hub's lane wins. When `--lane` differs from this user's saved lane, setup asks the hub: it
+follows the hub when the two agree, and else stops and says what to do. When the hub cannot say, setup refuses the
+other `--lane` (a new lane is a new device: `ops-pc device init --force --lane <lane>`, register it, run setup with
+the new lane).
 
 ### This PC (my-pc), the first user
 
@@ -101,7 +105,7 @@ before the rename keep their `ops-pc-agents:` names; new ones get `ops-qol-agent
 | Command | What it touches |
 |---|---|
 | `./install.sh --lane <lane> [--user-only] [--port <n>] [--dry-run]` | `ops-pc setup`: sets up this OS user (see "Set up a user"). |
-| `ops-pc device init [--force] [--lane personal\|work]` | Makes this user's device key (hub client). The key goes to the keychain (service `ops-qol-agents`, account `device-key`), or to a 0600 file. `--lane` saves the lane in config.json (default personal). Prints the public key, lane and device name (`ops-qol-agents:<user>@<host>`) to register. Never touches ops-controller's `ops-hub` key. |
+| `ops-pc device init [--force] [--lane personal\|work\|hub]` | Makes this user's device key (hub client). The key goes to the keychain (service `ops-qol-agents`, account `device-key`), or to a 0600 file. `--lane` saves the lane in config.json (default personal). Prints the public key, lane and device name (`ops-qol-agents:<user>@<host>`) to register. Never touches ops-controller's `ops-hub` key. |
 | `ops-pc device set <id> [--url <hub>]` | Writes the device id and hub URL to `~/.config/ops-qol-agents/config.json` (0600). |
 | `ops-pc device show` | Reads the config and key. Prints the id, hub, lane and public key. |
 | `ops-pc canvas login [<label>] [--request <id> [--timeout-min <n>]]` | Opens Chrome (headed) with the Canvas profile of account `<label>` (default `default`) so the owner can sign in by hand. Saves the Canvas session cookies to `~/.local/share/ops-qol-agents/canvas-session.json` for `default`, `canvas-session.<label>.json` for another label (0600), and adds the label to `canvas-accounts.json` in the config dir (0600). `default` keeps the `chrome-canvas` profile (or `OPS_PC_CANVAS_PROFILE`); another label gets `chrome-canvas.<label>`. Labels: letters, digits, `-` and `_`, at most 32. With `--request` (started by `ops-pc sync` for a sign-in asked from the planner, contract v3.75) the window closes itself after `--timeout-min` (default 10), then the hub gets `{ok, note}` (`signed in`, `closed without a Canvas session`, or `nobody signed in within <n> minutes`) and the connections report is sent. |
@@ -119,8 +123,8 @@ before the rename keep their `ops-pc-agents:` names; new ones get `ops-qol-agent
 | `ops-pc scholarships run` | Runs the scout (`claude -p` with WebSearch and WebFetch only), dedupes links, queues new application Tasks and delivers. |
 | `ops-pc scholarships status` | Reads the outbox: last run, matches, pending. Never calls the hub. |
 | `ops-pc timers install --print` | Prints the systemd user units. Writes nothing. |
-| `ops-pc timers install` | Writes the units to `~/.config/systemd/user/` and enables the timers on each feed's schedule from its settings (defaults: Canvas 05:30, email 06:00 and 12:00, scout Mondays 07:00, local time; a paused feed's timer is disabled) and `ops-pc-sync.timer` (every minute). |
-| `ops-pc sync` | Run by `ops-pc-sync.timer` every minute: seeds the hub with the defaults, applies a changed schedule, pause or settings version from the website, starts a run-now request (`systemctl --user start --no-block`), reports each timer's next run. A hub before contract v3.73 answers 404 and nothing changes. |
+| `ops-pc timers install` | Writes the units to `~/.config/systemd/user/` and enables the timers on each feed's schedule from its settings (defaults: Canvas 05:30, email 06:00 and 12:00, scout Mondays 07:00, local time; a paused feed's timer is disabled) and `ops-pc-sync.timer` (every minute). Outside the personal lane it removes the Canvas and email units instead. |
+| `ops-pc sync` | Run by `ops-pc-sync.timer` every minute: seeds the hub with the defaults, applies a changed schedule, pause or settings version from the website, starts a run-now request (`systemctl --user start --no-block`), reports each timer's next run. Follows the lane the hub has this device in: outside personal it removes the Canvas and email units, back on personal it restores them. A hub before contract v3.73 answers 404 and nothing changes. |
 | `ops-pc timers status` | `systemctl --user list-timers` for the ops-pc timers. |
 | `ops-pc concierge ask [--conversation <id>] <text>` | One concierge turn without the server. Reads and writes the hub like the service does. |
 | `ops-pc concierge ask --print ...` | Same, but only reads the hub: no hub writes, no held job, no history, no email start. |

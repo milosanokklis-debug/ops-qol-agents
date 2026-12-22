@@ -136,3 +136,63 @@ test("step 7: install adds the minute sync timer, with no catch-up after boot", 
   assert.doesNotMatch(timer, /Persistent/);
   assert.match(timer, /WantedBy=timers.target/);
 });
+
+const setLane = (env: Record<string, string | undefined>, lane: string) => {
+  mkdirSync(join(env.OPS_PC_HOME!, "config"), { recursive: true });
+  writeFileSync(join(env.OPS_PC_HOME!, "config", "config.json"), JSON.stringify({ lane }));
+};
+const PERSONAL_UNITS = ["ops-pc-canvas.service", "ops-pc-canvas.timer", "ops-pc-email.service", "ops-pc-email.timer"];
+
+for (const lane of ["hub", "work"]) {
+  test(`lane ${lane}: timers install writes only scholarships and sync, removes old Canvas and email units`, async () => {
+    const t = testEnv();
+    const sys = fakeSystemctl(t.root);
+    const env = { ...t.env, PATH: `${sys.bin}:${t.env.PATH}` };
+    setLane(env, lane);
+    const dir = join(t.env.HOME!, ".config", "systemd", "user");
+    mkdirSync(dir, { recursive: true });
+    for (const n of PERSONAL_UNITS) writeFileSync(join(dir, n), "old");
+    writeFileSync(join(dir, "ops-pc-concierge.service"), "keep");
+    const r = await run(env, "install");
+    assert.equal(r.rc, 0, r.err);
+    for (const n of PERSONAL_UNITS) assert.ok(!existsSync(join(dir, n)), `${n} left behind`);
+    assert.equal(readFileSync(join(dir, "ops-pc-concierge.service"), "utf8"), "keep");
+    for (const n of ["ops-pc-scholarships.service", "ops-pc-scholarships.timer", "ops-pc-sync.service", "ops-pc-sync.timer"]) assert.ok(existsSync(join(dir, n)), n);
+    const calls = sys.calls();
+    assert.ok(calls.includes("--user disable --now ops-pc-canvas.timer ops-pc-email.timer"), calls.join("\n"));
+    assert.ok(calls.includes("--user enable --now ops-pc-scholarships.timer"), calls.join("\n"));
+    assert.ok(!calls.some((c) => /enable --now ops-pc-(canvas|email)/.test(c)), calls.join("\n"));
+    const printed = units((await run(env, "install", "--print")).out);
+    assert.deepEqual([...printed.keys()].filter((n) => /canvas|email/.test(n)), []);
+    assert.ok(printed.has("ops-pc-scholarships.timer"));
+  });
+}
+
+test("lane personal: timers install keeps writing and enabling Canvas and email", async () => {
+  const t = testEnv();
+  const sys = fakeSystemctl(t.root);
+  const env = { ...t.env, PATH: `${sys.bin}:${t.env.PATH}` };
+  setLane(env, "personal");
+  assert.equal((await run(env, "install")).rc, 0);
+  const dir = join(t.env.HOME!, ".config", "systemd", "user");
+  for (const n of PERSONAL_UNITS) assert.ok(existsSync(join(dir, n)), n);
+  assert.ok(!sys.calls().some((c) => c.startsWith("--user disable")), sys.calls().join("\n"));
+});
+
+for (const [why, out, rc] of [["the unit is already gone", "Failed to disable unit: Unit file ops-pc-canvas.timer does not exist.", 0], ["systemd is unreachable", "Failed to connect to bus: No such file or directory", 1]] as const) {
+  test(`lane hub: a failed disable because ${why} gives exit ${rc}`, async () => {
+    const t = testEnv();
+    const bin = join(t.root, "sysbin");
+    mkdirSync(bin);
+    writeFileSync(join(bin, "systemctl"), `#!/usr/bin/env bash\nif [ "$2" = disable ]; then echo "${out}" >&2; exit 1; fi\n`);
+    chmodSync(join(bin, "systemctl"), 0o755);
+    const env = { ...t.env, PATH: `${bin}:${t.env.PATH}` };
+    setLane(env, "hub");
+    const dir = join(t.env.HOME!, ".config", "systemd", "user");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "ops-pc-canvas.timer"), "old");
+    const r = await run(env, "install");
+    assert.equal(r.rc, rc, r.out + r.err);
+    assert.equal(existsSync(join(dir, "ops-pc-canvas.timer")), rc === 1, "kept only while the disable must be tried again");
+  });
+}

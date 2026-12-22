@@ -3,11 +3,12 @@
 // the defaults: Canvas 05:30, email 06:00 and 12:00, scholarship scout Mondays 07:00, local time).
 // The feeds talk to the hub directly; nothing here depends on the Cloudflare tunnel.
 import { spawnSync } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type { Io } from "../common/io.ts";
 import type { Env } from "../common/paths.ts";
-import { AGENTS, defaultsFor, readCache, validateSchedule, type AgentName, type AgentVersion, type Schedule } from "../common/agent-settings.ts";
+import { deviceLane, type Lane } from "../common/device.ts";
+import { AGENTS, defaultsFor, laneAgents, PERSONAL_AGENTS, readCache, validateSchedule, type AgentName, type AgentVersion, type Schedule } from "../common/agent-settings.ts";
 
 export const REPO = resolve(import.meta.dirname, "..", "..");
 export const BIN = join(REPO, "bin", "ops-pc");
@@ -68,27 +69,20 @@ export function appliedSettings(io: Io): Record<AgentName, AgentVersion> {
   return Object.fromEntries(AGENTS.map((a) => [a, readCache(io.env, a, io) ?? defaultsFor(a)])) as Record<AgentName, AgentVersion>;
 }
 
-export function timerUnits(env: Env, applied?: Record<AgentName, AgentVersion>): Unit[] {
-  return AGENTS.map((a) => timerUnit(env, a, (applied?.[a] ?? defaultsFor(a)).schedule));
+export function timerUnits(env: Env, applied?: Record<AgentName, AgentVersion>, lane: Lane = deviceLane(env)): Unit[] {
+  return laneAgents(lane).map((a) => timerUnit(env, a, (applied?.[a] ?? defaultsFor(a)).schedule));
 }
 
-export function units(env: Env, applied?: Record<AgentName, AgentVersion>): Unit[] {
-  const out: Unit[] = [];
-  for (const feed of AGENTS) {
-    out.push({
-      name: `ops-pc-${feed}.service`,
-      text: [
-        "[Unit]",
-        `Description=ops-pc ${feed} feed (one run)`,
-        "",
-        "[Service]",
-        "Type=oneshot",
-        ...serviceLines(env, `${feed} run`),
-        "",
-      ].join("\n"),
-    });
-  }
-  return [...out, ...timerUnits(env, applied), ...syncUnits(env)];
+/** A feed's service unit: one run. */
+export function serviceUnit(env: Env, feed: AgentName): Unit {
+  return {
+    name: `ops-pc-${feed}.service`,
+    text: ["[Unit]", `Description=ops-pc ${feed} feed (one run)`, "", "[Service]", "Type=oneshot", ...serviceLines(env, `${feed} run`), ""].join("\n"),
+  };
+}
+
+export function units(env: Env, applied?: Record<AgentName, AgentVersion>, lane: Lane = deviceLane(env)): Unit[] {
+  return [...laneAgents(lane).map((a) => serviceUnit(env, a)), ...timerUnits(env, applied, lane), ...syncUnits(env)];
 }
 
 /** `ops-pc sync` every minute; a minute missed while the PC was off is not caught up. */
@@ -103,6 +97,24 @@ function syncUnits(env: Env): Unit[] {
       text: ["[Unit]", "Description=ops-pc sync every minute", "", "[Timer]", "OnCalendar=*-*-* *:*:00", "", "[Install]", "WantedBy=timers.target", ""].join("\n"),
     },
   ];
+}
+
+/** The Canvas and email unit files this lane must not have; none on personal. */
+export function leftoverUnits(env: Env, lane: Lane): string[] {
+  if (lane === "personal") return [];
+  return PERSONAL_AGENTS.flatMap((a) => [`ops-pc-${a}.service`, `ops-pc-${a}.timer`]).filter((n) => existsSync(join(unitDir(env), n)));
+}
+
+/** Outside the personal lane only: disables the Canvas and email timers, deletes their unit files, then reloads.
+ * A failed disable keeps the files, so the next run tries again. Never touches another ops-pc unit. */
+export function removePersonalUnits(env: Env): { found: string[]; ok: boolean } {
+  const found = leftoverUnits(env, deviceLane(env));
+  if (!found.length) return { found, ok: true };
+  const d = systemctl(env, ["disable", "--now", ...PERSONAL_AGENTS.map((a) => `ops-pc-${a}.timer`)]);
+  // A timer whose unit is already gone fails here; that is not an error.
+  if (!d.ok && !/does not exist|not loaded|not found/i.test(d.out)) return { found, ok: false };
+  for (const n of found) rmSync(join(unitDir(env), n), { force: true });
+  return { found, ok: systemctl(env, ["daemon-reload"]).ok };
 }
 
 export function systemctl(env: Env, args: string[]): { ok: boolean; out: string } {
@@ -120,6 +132,8 @@ export async function timersCommand(args: string[], io: Io): Promise<number> {
       return 0;
     }
     const dir = unitDir(io.env);
+    const gone = removePersonalUnits(io.env);
+    if (gone.found.length) io.out(`${gone.ok ? "removed" : "FAILED "} Canvas and email units (this user is lane ${deviceLane(io.env)})`);
     mkdirSync(dir, { recursive: true });
     for (const u of us) writeFileSync(join(dir, u.name), u.text);
     io.out(`Wrote ${us.length} units to ${dir}.`);
@@ -127,8 +141,8 @@ export async function timersCommand(args: string[], io: Io): Promise<number> {
       io.err("systemctl --user daemon-reload failed");
       return 1;
     }
-    let failed = false;
-    for (const feed of AGENTS) {
+    let failed = !gone.ok;
+    for (const feed of laneAgents(deviceLane(io.env))) {
       const name = `ops-pc-${feed}.timer`;
       // A paused feed keeps its unit file; its timer is only disabled.
       const paused = applied[feed].paused;

@@ -28,12 +28,12 @@ export function readIncident(store: Store, label: string): Incident | null {
   }
 }
 
-function task(i: Incident, label: string, status: "open" | "done"): TaskInput {
+function task(i: Incident, label: string, lane: TaskInput["lane"], status: "open" | "done"): TaskInput {
   const def = label === "default";
   return {
     source: "canvas",
     source_id: def ? `feed-health:${i.since}` : `feed-health:${label}:${i.since}`,
-    lane: "personal",
+    lane,
     kind: "personal",
     title: `Canvas${def ? "" : ` (${label})`} feed failed (${i.error_class}): ${i.last_error.slice(0, 120)}`,
     url: null,
@@ -46,23 +46,23 @@ function task(i: Incident, label: string, status: "open" | "done"): TaskInput {
 }
 
 /** Queues the open incident task for a failed run. `f.text` is this repo's fixed error text (no page content). */
-export function reportFailure(store: Store, label: string, f: Classified, at = new Date().toISOString(), onlyIfChanged = false): void {
+export function reportFailure(store: Store, label: string, lane: TaskInput["lane"], f: Classified, at = new Date().toISOString(), onlyIfChanged = false): void {
   const prev = readIncident(store, label);
   const i: Incident = { since: prev?.since ?? at, runs_failed: (prev?.runs_failed ?? 0) + 1, last_error: f.text, last_failed_at: at, error_class: f.cls, next_step: f.nextStep };
   store.setState(AGENT, incidentKey(label), JSON.stringify(i));
   if (onlyIfChanged && prev && prev.last_error === f.text && prev.error_class === f.cls) return;
-  store.queue(AGENT, task(i, label, "open"));
+  store.queue(AGENT, task(i, label, lane, "open"));
 }
 
 /** A signed-out run: updates the counters, but queues the hub task only for a new incident or a changed error. */
-export function reportSignedOut(store: Store, label: string, f: Classified, at = new Date().toISOString()): void {
-  reportFailure(store, label, f, at, true);
+export function reportSignedOut(store: Store, label: string, lane: TaskInput["lane"], f: Classified, at = new Date().toISOString()): void {
+  reportFailure(store, label, lane, f, at, true);
 }
 
 /** After a good read: queues the open incident as done and forgets it. No incident, nothing queued. */
-export function reportRecovered(store: Store, label: string): void {
+export function reportRecovered(store: Store, label: string, lane: TaskInput["lane"]): void {
   const i = readIncident(store, label);
   if (!i) return;
-  store.queue(AGENT, task(i, label, "done"));
+  store.queue(AGENT, task(i, label, lane, "done"));
   store.setState(AGENT, incidentKey(label), null);
 }

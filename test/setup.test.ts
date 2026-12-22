@@ -5,7 +5,8 @@ import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, st
 import { createServer, type Server } from "node:net";
 import { dirname, join, resolve } from "node:path";
 import { main } from "../src/cli.ts";
-import { loadPrivateKey, setDevice } from "../src/common/device.ts";
+import { loadPrivateKey, publicKeyOf, setDevice } from "../src/common/device.ts";
+import { startFakeHub, servePcAgents } from "./helpers/fake-hub.ts";
 import { testEnv, captureIo, type TestEnv } from "./helpers/env.ts";
 
 const REPO = resolve(import.meta.dirname, "..");
@@ -37,6 +38,7 @@ echo "systemctl $*" >> ${log}
 [ "$1" = --user ] || exit 3
 case "$2" in
   is-enabled) if [ -e "${st}/$3" ]; then echo enabled; exit 0; else echo disabled; exit 1; fi ;;
+  disable) [ -e "${st}/fail-disable" ] && { echo "Failed to connect to bus" >&2; exit 1; } ;;
   enable) for u in "\${@:3}"; do [ "$u" = --now ] || : > "${st}/$u"; done ;;
 esac
 exit 0
@@ -121,7 +123,7 @@ test("AC-3.1 two users get their own config, key, units, port and hostname", asy
   assert.ok(!ra.out.includes(ka) && !rb.out.includes(kb), "a private key was printed");
 
   for (const u of [a, b]) {
-    assert.ok(existsSync(join(unitDir(u), "ops-pc-canvas.timer")));
+    assert.ok(existsSync(join(unitDir(u), "ops-pc-scholarships.timer")));
     assert.ok(existsSync(join(unitDir(u), "ops-pc-concierge.service")));
   }
   assert.match(rb.out, /ops-qol-agents:bob@/);
@@ -185,10 +187,10 @@ test("AC-3.4 install.sh runs the same setup (dry run through the wrapper)", () =
   assert.match(help.stdout, /--user-only/);
 });
 
-test("AC-3.5 a registered device keeps its lane: another --lane is refused", async () => {
+test("AC-3.5 a registered device keeps its lane: another --lane is refused (hub unreachable)", async () => {
   const a = user("alice");
   assert.equal((await setup(a, "--lane", "personal")).rc, 0);
-  setDevice(a.env, "dev-a");
+  setDevice(a.env, "dev-a", "http://127.0.0.1:9");
   const before = snapshot(a.env.OPS_PC_HOME!);
   const r = await setup(a, "--lane", "work");
   assert.equal(r.rc, 2, r.out + r.err);
@@ -239,7 +241,7 @@ test("AC-3.7 each user's feed timers are written under that user's HOME and enab
   const a = user("alice");
   const b = user("bob");
   assert.equal((await setup(a, "--lane", "personal")).rc, 0);
-  assert.equal((await setup(b, "--user-only", "--lane", "work")).rc, 0);
+  assert.equal((await setup(b, "--user-only", "--lane", "personal")).rc, 0);
   for (const u of [a, b]) {
     const canvas = readFileSync(join(unitDir(u), "ops-pc-canvas.timer"), "utf8");
     assert.match(canvas, /^OnCalendar=\*-\*-\* 05:30:00$/m);
@@ -339,4 +341,90 @@ test("OPS_PC_DOMAIN sets the concierge hostname of a new setup; a bad value fall
   const b = user("bob");
   b.env.OPS_PC_DOMAIN = "bad domain!";
   assert.match((await setup(b, "--lane", "personal")).out, /hostname concierge\.example\.com/);
+});
+
+test("setup outside personal: the timers step writes no Canvas or email unit and removes old ones", async () => {
+  const b = user("bob");
+  const dir = unitDir(b);
+  mkdirSync(dir, { recursive: true });
+  const old = ["ops-pc-canvas.service", "ops-pc-canvas.timer", "ops-pc-email.service", "ops-pc-email.timer"];
+  for (const n of old) writeFileSync(join(dir, n), "old");
+  const r = await setup(b, "--user-only", "--lane", "hub");
+  assert.equal(r.rc, 0, r.out + r.err);
+  for (const n of old) assert.ok(!existsSync(join(dir, n)), `${n} left behind`);
+  assert.ok(existsSync(join(dir, "ops-pc-scholarships.timer")));
+  const calls = b.calls();
+  assert.ok(calls.includes("systemctl --user disable --now ops-pc-canvas.timer ops-pc-email.timer"), calls.join("\n"));
+  assert.ok(calls.includes("systemctl --user enable --now ops-pc-scholarships.timer"), calls.join("\n"));
+  assert.ok(!calls.some((c) => /enable --now ops-pc-(canvas|email)/.test(c)), calls.join("\n"));
+  const again = await setup(b, "--user-only", "--lane", "hub");
+  assert.match(again.out, /\b0 changes\b/);
+});
+
+for (const lane of ["hub", "work"]) {
+  test(`setup --lane ${lane} --dry-run plans no Canvas or email unit and lists old ones as "would remove"`, async () => {
+    const fresh = await setup(user("bob"), "--user-only", "--lane", lane, "--dry-run");
+    assert.equal(fresh.rc, 0, fresh.out + fresh.err);
+    assert.doesNotMatch(fresh.out, /ops-pc-(canvas|email)/);
+    assert.match(fresh.out, /would write .*ops-pc-scholarships\.timer/);
+
+    const b = user("carol");
+    assert.equal((await setup(b, "--user-only", "--lane", "personal")).rc, 0);
+    const r = await setup(b, "--user-only", "--lane", lane, "--dry-run");
+    assert.equal(r.rc, 0, r.out + r.err);
+    const lines = r.out.split("\n").filter((l) => /ops-pc-(canvas|email)/.test(l));
+    assert.equal(lines.length, 1, lines.join("\n"));
+    assert.match(lines[0], /would remove ops-pc-canvas\.service ops-pc-canvas\.timer ops-pc-email\.service ops-pc-email\.timer/);
+    assert.ok(existsSync(join(unitDir(b), "ops-pc-canvas.timer")), "a dry run removed a unit");
+  });
+}
+
+test("setup outside personal: a failed disable fails the timers step and keeps the units for the next run", async () => {
+  const b = user("bob");
+  mkdirSync(unitDir(b), { recursive: true });
+  const timer = join(unitDir(b), "ops-pc-canvas.timer");
+  writeFileSync(timer, "old");
+  writeFileSync(join(b.state, "fail-disable"), "");
+  const r = await setup(b, "--user-only", "--lane", "hub");
+  assert.equal(r.rc, 1, r.out);
+  assert.match(r.out, /failed: timers/);
+  assert.ok(existsSync(timer));
+  rmSync(join(b.state, "fail-disable"));
+  assert.equal((await setup(b, "--user-only", "--lane", "hub")).rc, 0);
+  assert.ok(!existsSync(timer));
+});
+
+/** A registered alice (config lane personal) whose hub answers the sync with `lane`. */
+async function registered(lane: string) {
+  const a = user("alice");
+  assert.equal((await setup(a, "--lane", "personal")).rc, 0);
+  const hub = await startFakeHub({ id: "dev-a", publicKey: await publicKeyOf(loadPrivateKey(a.env)!) });
+  after(hub.close);
+  servePcAgents(hub, () => []);
+  const prev = hub.route;
+  hub.route = (m, p, b) => {
+    const r = prev(m, p, b);
+    return r && m === "GET" ? [r[0], { ...(r[1] as object), lane }] : r;
+  };
+  setDevice(a.env, "dev-a", hub.url);
+  return { a, hub };
+}
+
+test("setup --lane hub follows the hub when it has this device as lane hub", async () => {
+  const { a, hub } = await registered("hub");
+  const r = await setup(a, "--lane", "hub");
+  assert.equal(r.rc, 0, r.out + r.err);
+  assert.equal(config(a).lane, "hub");
+  assert.ok(hub.requests.every((q) => q.method === "GET" && !q.path.includes("login")), JSON.stringify(hub.requests));
+  assert.ok(!existsSync(join(unitDir(a), "ops-pc-canvas.timer")), "the Canvas timer stayed on lane hub");
+});
+
+test("setup --lane hub stops when the hub has this device as lane personal", async () => {
+  const { a } = await registered("personal");
+  const before = snapshot(a.env.OPS_PC_HOME!);
+  const r = await setup(a, "--lane", "hub");
+  assert.equal(r.rc, 2, r.out + r.err);
+  assert.match(r.out, /the hub has this device \(dev-a\) as lane personal/);
+  assert.match(r.out, /re-register.*as lane hub.*website/);
+  assert.deepEqual(snapshot(a.env.OPS_PC_HOME!), before);
 });

@@ -9,9 +9,10 @@ import type { Io } from "../common/io.ts";
 import { paths } from "../common/paths.ts";
 import { openStore, type Store } from "../common/store.ts";
 import { signedFetch } from "../common/report.ts";
-import { AGENTS, defaultsFor, validateAgent, writeCache, type AgentName } from "../common/agent-settings.ts";
+import { AGENTS, defaultsFor, laneAgents, PERSONAL_AGENTS, validateAgent, writeCache, type AgentName } from "../common/agent-settings.ts";
+import { deviceLane, isLane, readConfig, writeConfig } from "../common/device.ts";
 import { validLabel } from "../email/mailboxes.ts";
-import { BIN, systemctl, timerUnit, unitDir } from "./timers.ts";
+import { BIN, removePersonalUnits, serviceUnit, systemctl, timerUnit, unitDir, type Unit } from "./timers.ts";
 
 const STATE = "sync";
 const TIMEOUT_MS = 10_000;
@@ -43,14 +44,20 @@ function timerStatus(io: Io, agent: AgentName): { next_run_at: string | null; ti
   return { next_run_at: next ? new Date(Number(next[1]) * 1000).toISOString() : null, timer_state: state ? state[1] : "unknown" };
 }
 
-/** Writes the feed's timer unit when its text changed. True when it wrote. */
-function writeTimer(io: Io, agent: AgentName, schedule: Parameters<typeof timerUnit>[2]): boolean {
-  const u = timerUnit(io.env, agent, schedule);
-  const file = join(unitDir(io.env), u.name);
-  if (existsSync(file) && readFileSync(file, "utf8") === u.text) return false;
-  mkdirSync(unitDir(io.env), { recursive: true });
-  writeFileSync(file, u.text);
-  return true;
+/** Setup and timers install remove units without the sync's state, so an applied version counts only while both are there. */
+const hasUnits = (io: Io, agent: AgentName) => ["service", "timer"].every((t) => existsSync(join(unitDir(io.env), `ops-pc-${agent}.${t}`)));
+
+/** Writes the feed's timer unit when its text changed, and its service unit when there is none. True when it wrote. */
+function writeUnits(io: Io, agent: AgentName, schedule: Parameters<typeof timerUnit>[2]): boolean {
+  const file = (u: Unit) => join(unitDir(io.env), u.name);
+  const timer = timerUnit(io.env, agent, schedule);
+  const service = serviceUnit(io.env, agent);
+  const todo: Unit[] = [];
+  if (!existsSync(file(service))) todo.push(service);
+  if (!existsSync(file(timer)) || readFileSync(file(timer), "utf8") !== timer.text) todo.push(timer);
+  if (todo.length) mkdirSync(unitDir(io.env), { recursive: true });
+  for (const u of todo) writeFileSync(file(u), u.text);
+  return todo.length > 0;
 }
 
 export async function syncCommand(io: Io): Promise<number> {
@@ -74,13 +81,24 @@ export async function syncCommand(io: Io): Promise<number> {
     io.err(`sync: hub answered ${r.status}`);
     return 1;
   }
-  const body = (await r.json()) as { agents?: unknown; run_requests?: unknown };
+  const body = (await r.json()) as { lane?: unknown; agents?: unknown; run_requests?: unknown };
+  // The hub's registered lane is the source of truth; an older hub sends none.
+  const cfg = readConfig(io.env);
+  if (isLane(body.lane) && body.lane !== cfg.lane) {
+    writeConfig(io.env, { ...cfg, lane: body.lane });
+    io.out(`sync: lane ${body.lane} (the hub's registered lane for this device)`);
+  }
+  const lane = deviceLane(io.env);
+  const agents = laneAgents(lane);
   const rows = (Array.isArray(body.agents) ? body.agents : []) as Record<string, unknown>[];
   const requests = (Array.isArray(body.run_requests) ? body.run_requests : []) as Record<string, unknown>[];
   const store = openStore(paths(io.env).dbFile);
   try {
-    let failed = false;
-    for (const agent of AGENTS) {
+    const gone = removePersonalUnits(io.env);
+    if (gone.found.length) io.out(`sync: ${gone.ok ? "removed" : "could not fully remove"} the Canvas and email units (lane ${lane})`);
+    for (const a of PERSONAL_AGENTS) if (lane !== "personal" || !hasUnits(io, a)) store.setState(STATE, `applied:${a}`, null);
+    let failed = !gone.ok;
+    for (const agent of agents) {
       if (rows.some((x) => x?.agent === agent)) continue;
       const d = defaultsFor(agent);
       const seeded = await hub(io, "POST", "/d/v1/pc-agents/seed", { agent, settings: d.settings, schedule: d.schedule, paused: d.paused }).catch(() => null);
@@ -94,10 +112,18 @@ export async function syncCommand(io: Io): Promise<number> {
         }
       }
     }
-    const changed = applyVersions(io, store, rows);
+    const changed = applyVersions(io, store, rows.filter((x) => agents.includes(x?.agent as AgentName)));
     failed ||= changed.failed;
-    for (const q of requests) failed = !(await (q?.action === "login" ? startLogin(io, q) : startRun(io, q))) || failed;
-    failed = !(await reportStatus(io, store, changed.agents.length > 0)) || failed;
+    for (const q of requests) {
+      if (isAgent(q?.agent) && !agents.includes(q.agent) && typeof q.id === "string") {
+        const note = `${q.agent} runs only on personal-lane devices; this user is lane ${lane}`;
+        io.out(`sync: ${q.action === "login" ? "login" : "run"} ${q.agent} ${q.id.slice(0, 64)} not started: ${note}`);
+        failed = !(await postJson(io, `/d/v1/pc-agents/runs/${encodeURIComponent(q.id)}/result`, { ok: false, note })) || failed;
+        continue;
+      }
+      failed = !(await (q?.action === "login" ? startLogin(io, q) : startRun(io, q))) || failed;
+    }
+    failed = !(await reportStatus(io, store, agents, changed.agents.length > 0)) || failed;
     return failed ? 1 : 0;
   } finally {
     store.close();
@@ -126,7 +152,7 @@ function applyVersions(io: Io, store: Store, rows: Record<string, unknown>[]): {
       cacheFailed = true;
       continue;
     }
-    wrote = writeTimer(io, agent, v.schedule) || wrote;
+    wrote = writeUnits(io, agent, v.schedule) || wrote;
     todo.push({ agent, version: v.version!, paused: v.paused });
   }
   if (wrote && !systemctl(io.env, ["daemon-reload"]).ok) {
@@ -190,14 +216,14 @@ async function startLogin(io: Io, q: Record<string, unknown>): Promise<boolean> 
 }
 
 /** Reports each timer when something was applied, or every 30 minutes. */
-async function reportStatus(io: Io, store: Store, changed: boolean): Promise<boolean> {
+async function reportStatus(io: Io, store: Store, agents: AgentName[], changed: boolean): Promise<boolean> {
   const last = Number(store.getState(STATE, "status_at") ?? 0);
   if (!changed && Date.now() - last < STATUS_EVERY_MS) return true;
-  const agents = AGENTS.map((agent) => {
+  const report = agents.map((agent) => {
     const applied = Number(store.getState(STATE, `applied:${agent}`));
     return { agent, applied_version: applied > 0 ? applied : null, ...timerStatus(io, agent) };
   });
-  const ok = await postJson(io, "/d/v1/pc-agents/status", { agents });
+  const ok = await postJson(io, "/d/v1/pc-agents/status", { agents: report });
   if (ok) store.setState(STATE, "status_at", String(Date.now()));
   return ok;
 }
