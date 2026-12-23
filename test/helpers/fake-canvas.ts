@@ -29,6 +29,8 @@ export interface FakeCanvas {
   /** GraphQL requests that reached the server: "[other-origin ]METHOD /path[?query] <operationNames|unparseable>". */
   graphql: string[];
   data: FakeCanvasData;
+  /** The next `times` requests of `path` are never finished: no answer at all, or (midBody) headers and half a JSON body. */
+  stall?: { path: string; times: number; midBody?: boolean };
   close(): Promise<void>;
 }
 
@@ -82,6 +84,11 @@ export async function startFakeCanvas(data: FakeCanvasData = { cards: [], groups
     const json = (v: unknown) => { res.writeHead(200, { "content-type": "application/json; charset=utf-8" }); res.end("while(1);" + JSON.stringify(v)); };
     const p = url.pathname;
 
+    if (fc.stall?.path === p && fc.stall.times > 0) {
+      fc.stall.times--;
+      if (fc.stall.midBody) { res.writeHead(200, { "content-type": "application/json; charset=utf-8" }); res.write("while(1);[{"); }
+      return;
+    }
     if (p === "/login/canvas") {
       return html(`<!doctype html><html><body><form id="login_form" action="/login/canvas" method="post">
         <input name="pseudonym_session[unique_id]"><input type="password" name="pseudonym_session[password]">
