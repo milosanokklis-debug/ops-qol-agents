@@ -174,11 +174,13 @@ export async function openReader(o: ReaderOptions): Promise<Reader> {
     async goto(url) {
       if (new URL(url).origin !== origin) throw new Error("the reader only opens Canvas pages");
       loaded = false;
-      await pw.goto(url, { waitUntil: "load", timeout: timeoutMs });
+      const res = await pw.goto(url, { waitUntil: "load", timeout: timeoutMs });
       await pw.waitForLoadState("networkidle", { timeout: IDLE_MS }).catch(() => {});
       await within(Promise.allSettled([...reads]), timeoutMs, "Canvas data did not finish loading");
       // Second layer: if a service worker got in anyway (say, from an old profile), stop using this profile.
       if (ctx.serviceWorkers().length > 0) throw new Error("a service worker is active in the Canvas profile; refusing to read");
+      const status = res?.status() ?? 0;
+      if (status === 429 || status >= 500) throw new TransientError(`Canvas page answered ${status}`);
       loaded = true;
     },
     url: () => pw.url(),
