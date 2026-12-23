@@ -21,6 +21,7 @@ const A = { id: 2001, course_id: 101, name: "Worksheet 1", due_at: "2026-10-31T2
 const fc = await startFakeCanvas({
   cards: [{ id: "101", shortName: "Course A" }],
   groups: { "101": [{ id: 1, name: "Homework", assignments: [A] }] },
+  submissions: { "101": [{ id: 9001, assignment_id: 2001, workflow_state: "unsubmitted", submitted_at: null, excused: null }] },
 });
 after(() => fc.close());
 const hubs: FakeHub[] = [];
