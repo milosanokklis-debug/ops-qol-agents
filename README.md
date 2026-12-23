@@ -309,6 +309,7 @@ Notes and links reach the model as a fenced data block, never as instructions. E
 | `OPS_PC_SECRET_STORE` | `auto` (keychain, else 0600 files); `keychain` or `file` force one |
 | `OPS_PC_CANVAS_URL` | `https://champlain.instructure.com` |
 | `OPS_PC_CANVAS_PROFILE`, `OPS_PC_BROWSER_CHANNEL`, `OPS_PC_TZ` | state dir profile, `chrome`, system zone |
+| `OPS_PC_CANVAS_GOTO_TIMEOUT_MS` | 30000: the longest wait for a Canvas page to load and for its data to finish; then the read is retried |
 | `OPS_PC_CLAUDE_BIN`, `OPS_PC_MODEL`, `OPS_PC_MODEL_TIMEOUT_MS` | `claude`, `sonnet`, 300000 |
 | `OPS_PC_OAUTH_REDIRECT`, `OPS_PC_OAUTH_TIMEOUT_SEC`, `OPS_PC_NO_BROWSER` | `http://localhost:8740/oauth2callback`, 300, unset (opens the browser with xdg-open) |
 | `OPS_PC_EMAIL_LOOKBACK_DAYS`, `OPS_PC_EMAIL_MAX_THREADS`, `OPS_PC_EMAIL_RETRY_BASE_MS` | 7, 500, 500 |

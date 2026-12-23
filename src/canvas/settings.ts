@@ -7,6 +7,7 @@ import { validLabel } from "../email/mailboxes.ts";
 
 export const DEFAULT_CANVAS_URL = "https://champlain.instructure.com";
 export const DEFAULT_LABEL = "default";
+export const DEFAULT_GOTO_TIMEOUT_MS = 30_000;
 
 function checkLabel(label: string): void {
   if (!validLabel(label)) throw new Error(`bad Canvas account label "${label}": use letters, digits, - and _ (at most 32)`);
@@ -16,6 +17,7 @@ function checkLabel(label: string): void {
 export function canvasSettings(env: Env, label = DEFAULT_LABEL, canvasUrl = env.OPS_PC_CANVAS_URL || DEFAULT_CANVAS_URL) {
   checkLabel(label);
   const { stateDir } = paths(env);
+  const gotoTimeout = Number(env.OPS_PC_CANVAS_GOTO_TIMEOUT_MS);
   const def = label === DEFAULT_LABEL;
   return {
     label,
@@ -26,6 +28,7 @@ export function canvasSettings(env: Env, label = DEFAULT_LABEL, canvasUrl = env.
     /** Canvas session cookies (Chrome drops session cookies on close). Mode 0600, outside the repo. */
     sessionFile: join(stateDir, def ? "canvas-session.json" : `canvas-session.${label}.json`),
     channel: env.OPS_PC_BROWSER_CHANNEL || "chrome",
+    gotoTimeoutMs: Number.isFinite(gotoTimeout) && gotoTimeout > 0 ? gotoTimeout : DEFAULT_GOTO_TIMEOUT_MS,
     /** For due dates that carry no zone. */
     timeZone: env.OPS_PC_TZ || Intl.DateTimeFormat().resolvedOptions().timeZone,
   };
