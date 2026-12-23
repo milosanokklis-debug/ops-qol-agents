@@ -77,6 +77,14 @@ for (const path of ["/", "/courses/101/assignments"]) {
   });
 }
 
+const CARDS = "/api/v1/dashboard/dashboard_cards";
+test("a JSON body that never ends: 3 reads, then one transient health task", LIMIT, async () => {
+  assertGivenUp(await run({ path: CARDS, times: 99, midBody: true }));
+});
+test("a JSON body that stalls once: the retry ends ok", LIMIT, async () => {
+  assertRecovered(await run({ path: CARDS, times: 1, midBody: true }));
+});
+
 test("the session is not saved after a page that failed to load", LIMIT, async () => {
   fc.stall = { path: "/", times: 99 };
   const dir = tempDir();
