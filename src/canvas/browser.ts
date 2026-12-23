@@ -8,7 +8,7 @@ import { checkGraphqlRequest, isGraphqlLike } from "./graphql.ts";
 import { TransientError } from "./errors.ts";
 import { DEFAULT_GOTO_TIMEOUT_MS } from "./settings.ts";
 import { dirname } from "node:path";
-import { chromium, type BrowserContext, type Response } from "playwright";
+import { chromium, type BrowserContext, type Request, type Response } from "playwright";
 
 export interface CollectedJson {
   method: string;
@@ -33,6 +33,8 @@ export interface ReadOnlyPage {
   hasSignInForm(): Promise<boolean>;
   /** JSON the pages loaded from the Canvas origin, in order. */
   json(): CollectedJson[];
+  /** Fixed texts of the pages' API requests that failed, whatever their content type, in order. */
+  failures(): string[];
   aborted(): AbortedRequest[];
   /** Operation names of the read-only GraphQL queries let through, in order. */
   graphqlOps(): string[];
@@ -106,6 +108,8 @@ export async function openReader(o: ReaderOptions): Promise<Reader> {
   const ctx = await launchProfile(o);
   const collected: CollectedJson[] = [];
   const aborted: AbortedRequest[] = [];
+  const failures: string[] = [];
+  const abortedHere = new WeakSet<Request>();
   const graphqlOps: string[] = [];
   // Operation names per GraphQL request the reader let through, so its response can be labelled.
   const opsOf = new WeakMap<object, string[]>();
@@ -132,6 +136,7 @@ export async function openReader(o: ReaderOptions): Promise<Reader> {
       }
     }
     aborted.push({ method: m, path: pathOf(req.url()) });
+    abortedHere.add(req);
     return route.abort("blockedbyclient");
   });
   // WebSockets are not seen by route(): refuse every one before it connects.
@@ -140,21 +145,32 @@ export async function openReader(o: ReaderOptions): Promise<Reader> {
     void ws.close();
   });
 
+  // The requests whose answers are Canvas data: the REST API, and GraphQL queries the reader let through.
+  const isData = (req: Request) => {
+    const u = new URL(req.url());
+    return u.origin === origin && (u.pathname.startsWith("/api/v1/") || (u.pathname === "/api/graphql" && opsOf.has(req)));
+  };
   const onResponse = (res: Response) => {
+    if (!isData(res.request())) return;
     const u = new URL(res.url());
     const operations = opsOf.get(res.request());
-    if (u.origin !== origin || !(u.pathname.startsWith("/api/v1/") || (u.pathname === "/api/graphql" && operations))) return;
+    const status = res.status();
+    if (status === 429 || status >= 500) failures.push(`Canvas API answered ${status}`);
     if (!(res.headers()["content-type"] ?? "").includes("json")) return;
     const read = res
       .text()
       .then((text) => {
-        collected.push({ method: res.request().method(), path: u.pathname + u.search, status: res.status(), body: JSON.parse(text.replace(/^while\(1\);/, "")), ...(operations ? { operations: [...operations] } : {}) });
+        collected.push({ method: res.request().method(), path: u.pathname + u.search, status, body: JSON.parse(text.replace(/^while\(1\);/, "")), ...(operations ? { operations: [...operations] } : {}) });
       })
       .catch(() => {})
       .finally(() => reads.delete(read));
     reads.add(read);
   };
   ctx.on("response", onResponse);
+  // A dropped connection or a body cut off mid-way. net::ERR_ABORTED is the page or a navigation cancelling its own request.
+  ctx.on("requestfailed", (req) => {
+    if (isData(req) && !abortedHere.has(req) && req.failure()?.errorText !== "net::ERR_ABORTED") failures.push("Canvas API request failed");
+  });
 
   if (o.sessionFile && existsSync(o.sessionFile)) {
     try {
@@ -186,6 +202,7 @@ export async function openReader(o: ReaderOptions): Promise<Reader> {
     url: () => pw.url(),
     hasSignInForm,
     json: () => [...collected],
+    failures: () => [...failures],
     aborted: () => [...aborted],
     graphqlOps: () => [...graphqlOps],
   };
