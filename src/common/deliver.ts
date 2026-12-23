@@ -15,11 +15,15 @@ export interface DeliverResult {
   pending: number;
   /** Set when delivery stopped early (hub down, bad proof, not set up). */
   error: string | null;
+  /** Set when the run went through and the hub refused one or more rows. */
+  refused?: true;
 }
 
-export async function deliver(store: Store, agent: string, env: Env, f: typeof fetch = fetch): Promise<DeliverResult> {
-  const rows = store.pending(agent);
-  const left = () => store.pending(agent).length;
+/** `only` limits both what is sent and what `pending` counts to the matching rows. */
+export async function deliver(store: Store, agent: string, env: Env, f: typeof fetch = fetch, only: (t: TaskInput) => boolean = () => true): Promise<DeliverResult> {
+  const matching = () => store.pending(agent).filter((r) => only(r.body));
+  const rows = matching();
+  const left = () => matching().length;
   const key = loadPrivateKey(env);
   if (!key) return { delivered: 0, pending: rows.length, error: "no device key: run `ops-pc device init`" };
   const { url, deviceId } = hubSettings(env);
@@ -42,5 +46,6 @@ export async function deliver(store: Store, agent: string, env: Env, f: typeof f
     }
   }
   const pending = left();
-  return { delivered, pending, error: pending ? `${pending} task(s) refused by the hub; see status` : null };
+  if (!pending) return { delivered, pending, error: null };
+  return { delivered, pending, error: `${pending} task(s) refused by the hub; see status`, refused: true };
 }

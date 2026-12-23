@@ -203,3 +203,78 @@ test("an incident stored before error classes closes with class unknown, not und
   assert.equal(done?.title, "Canvas feed failed (unknown): no courses: x");
   assert.equal(done?.meta.error_class, "unknown");
 });
+
+const isHealth = (t: TaskInput) => t.meta?.feed_health === true;
+const failHomework = (hub: FakeHub, status: number) => { hub.respond = (t) => (isHealth(t) ? null : status); };
+const pendingRows = (env: Record<string, string | undefined>) => {
+  const store = openStore(join(env.OPS_PC_HOME!, "state", "state.db"));
+  const rows = store.pending("canvas");
+  store.close();
+  return rows;
+};
+
+function onlyOpenDelivery(hub: FakeHub): TaskInput {
+  const open = openHealth(hub);
+  assert.equal(open.length, 1);
+  assert.equal(open[0].important, true);
+  assert.equal(open[0].meta.error_class, "delivery");
+  assert.ok(String(open[0].meta.next_step).length > 0);
+  return open[0];
+}
+
+test("delivery: refused homework keeps one open task without hub detail; the next good run closes it", async () => {
+  const { hub, env } = await setup();
+  failHomework(hub, 422);
+  assert.equal((await canvasRun(env)).rc, 1);
+  const id = onlyOpenDelivery(hub).source_id;
+  assert.equal((await canvasRun(env)).rc, 1);
+  const t = onlyOpenDelivery(hub);
+  assert.equal(t.source_id, id);
+  const { since, last_failed_at, ...meta } = t.meta;
+  assert.doesNotMatch(t.title + JSON.stringify(meta), /422|forced|Worksheet/);
+  hub.respond = () => null;
+  const ok = await canvasRun(env);
+  assert.equal(ok.rc, 0, ok.err);
+  assert.equal(hub.tasks.get(`canvas|${id}`)?.status, "done");
+});
+
+test("delivery: a 500 for homework only still delivers the health task at once", async () => {
+  const { hub, env } = await setup();
+  failHomework(hub, 500);
+  assert.equal((await canvasRun(env)).rc, 1);
+  onlyOpenDelivery(hub);
+});
+
+test("delivery: with the hub down the health task waits, and a good run leaves nothing open or pending", async () => {
+  const { hub, env } = await setup();
+  hub.respond = () => 500;
+  assert.equal((await canvasRun(env)).rc, 1);
+  assert.equal(pendingRows(env).filter((r) => isHealth(r.body) && r.body.status === "open").length, 1);
+  hub.respond = () => null;
+  const ok = await canvasRun(env);
+  assert.equal(ok.rc, 0, ok.err);
+  assert.ok(hub.tasks.has("canvas|101:2001"));
+  assert.equal(openHealth(hub).length, 0);
+  assert.equal(pendingRows(env).length, 0);
+});
+
+test("delivery: a health task queued while the hub was down arrives once, open, when only homework still fails", async () => {
+  const { hub, env } = await setup();
+  hub.respond = () => 500;
+  assert.equal((await canvasRun(env)).rc, 1);
+  failHomework(hub, 422);
+  assert.equal((await canvasRun(env)).rc, 1);
+  onlyOpenDelivery(hub);
+});
+
+test("delivery: an open read incident is not closed while homework is refused", async () => {
+  const { hub, env } = await setup();
+  fc.failNext = 99;
+  assert.equal((await canvasRun(env)).rc, 1);
+  const id = health(hub)[0].source_id;
+  fc.failNext = 0;
+  failHomework(hub, 422);
+  assert.equal((await canvasRun(env)).rc, 1);
+  assert.equal(onlyOpenDelivery(hub).source_id, id);
+  assert.ok(health(hub).every((c) => c.status !== "done"));
+});
