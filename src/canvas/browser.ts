@@ -145,13 +145,12 @@ export async function openReader(o: ReaderOptions): Promise<Reader> {
     void ws.close();
   });
 
-  // The requests whose answers are Canvas data: the REST API, and GraphQL queries the reader let through.
-  const isData = (req: Request) => {
+  const isDataRequest = (req: Request) => {
     const u = new URL(req.url());
     return u.origin === origin && (u.pathname.startsWith("/api/v1/") || (u.pathname === "/api/graphql" && opsOf.has(req)));
   };
   const onResponse = (res: Response) => {
-    if (!isData(res.request())) return;
+    if (!isDataRequest(res.request())) return;
     const u = new URL(res.url());
     const operations = opsOf.get(res.request());
     const status = res.status();
@@ -169,7 +168,7 @@ export async function openReader(o: ReaderOptions): Promise<Reader> {
   ctx.on("response", onResponse);
   // A dropped connection or a body cut off mid-way. net::ERR_ABORTED is the page or a navigation cancelling its own request.
   ctx.on("requestfailed", (req) => {
-    if (isData(req) && !abortedHere.has(req) && req.failure()?.errorText !== "net::ERR_ABORTED") failures.push("Canvas API request failed");
+    if (isDataRequest(req) && !abortedHere.has(req) && req.failure()?.errorText !== "net::ERR_ABORTED") failures.push("Canvas API request failed");
   });
 
   if (o.sessionFile && existsSync(o.sessionFile)) {

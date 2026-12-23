@@ -67,12 +67,10 @@ function checkResponses(page: ReadOnlyPage): void {
   }
 }
 
-/** Every course's assignment list must have loaded, or the run would pass with that course missing. */
 function checkList(page: ReadOnlyPage, course: string): void {
   const got = page.json().filter((j) => j.path.split("?")[0] === `/api/v1/courses/${course}/assignment_groups`);
   if (got.some((j) => j.status >= 200 && j.status < 300 && Array.isArray(j.body))) return;
   const text = `the assignment list of course ${course} did not load`;
-  // Elsewhere, or answered with something else: the page changed. No answer collected: worth another read.
   if (got.length > 0 || new URL(page.url()).pathname !== `/courses/${course}/assignments`) throw new ParseError(text);
   throw new TransientError(text);
 }
