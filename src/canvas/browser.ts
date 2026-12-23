@@ -170,7 +170,6 @@ export async function openReader(o: ReaderOptions): Promise<Reader> {
   const pw = await ctx.newPage();
   for (const p of restored) await p.close();
   const hasSignInForm = async () => (await within(pw.locator(SIGN_IN_FORM).count(), timeoutMs, "Canvas page did not answer")) > 0;
-  // False while the last page is loading or after it failed: nothing is asked of such a page on close.
   let loaded = false;
   const page: ReadOnlyPage = {
     async goto(url) {
@@ -178,7 +177,6 @@ export async function openReader(o: ReaderOptions): Promise<Reader> {
       loaded = false;
       await pw.goto(url, { waitUntil: "load", timeout: timeoutMs });
       await pw.waitForLoadState("networkidle", { timeout: IDLE_MS }).catch(() => {});
-      // Never go on with part of a page's data.
       await within(Promise.allSettled([...reads]), timeoutMs, "Canvas data did not finish loading");
       // Second layer: if a service worker got in anyway (say, from an old profile), stop using this profile.
       if (ctx.serviceWorkers().length > 0) throw new Error("a service worker is active in the Canvas profile; refusing to read");
