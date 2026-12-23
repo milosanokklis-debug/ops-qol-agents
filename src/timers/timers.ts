@@ -75,7 +75,7 @@ export function timerUnits(env: Env, applied?: Record<AgentName, AgentVersion>, 
 
 /** A feed's service unit: one run. */
 export function serviceUnit(env: Env, feed: AgentName): Unit {
-  // A oneshot has no start timeout by default, and a run that hangs blocks every later one.
+  // A oneshot has no start timeout by default: https://www.freedesktop.org/software/systemd/man/latest/systemd.service.html#TimeoutStartSec=
   const limit = feed === "canvas" ? ["TimeoutStartSec=1h"] : [];
   return {
     name: `ops-pc-${feed}.service`,

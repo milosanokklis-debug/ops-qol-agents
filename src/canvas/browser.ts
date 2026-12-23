@@ -88,7 +88,6 @@ export async function launchProfile(o: ReaderOptions): Promise<BrowserContext> {
   return ctx;
 }
 
-/** A stalled page can leave a query pending for good: give up after `ms`. */
 async function within<T>(promise: Promise<T>, ms: number, failure: string): Promise<T> {
   let timer: NodeJS.Timeout | undefined;
   const late = new Promise<never>((_, reject) => {
@@ -193,7 +192,6 @@ export async function openReader(o: ReaderOptions): Promise<Reader> {
     async close() {
       // Keep the saved session current (Canvas may rotate its session cookie), but only after a signed-in read.
       try {
-        // A check that fails only skips the save: it must not replace the error that ended the read.
         if (loaded && o.sessionFile && !isSignInPage(pw.url(), o.canvasUrl, await hasSignInForm().catch(() => true))) {
           await saveSession(ctx, o.canvasUrl, o.sessionFile);
         }
