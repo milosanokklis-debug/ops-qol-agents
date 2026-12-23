@@ -85,3 +85,14 @@ test("AC-3.7 without a key, or without a device id, delivery says what to run an
   assert.match(noId.error ?? "", /device set/);
   assert.equal(s2.pending("canvas").length, 1);
 });
+
+test("step 1: `only` limits what is sent and counted; refused rows are flagged", async () => {
+  const { t, hub, store } = await setup();
+  hub.respond = (b) => (b.source_id === "1:1" ? 500 : null);
+  const r = await deliver(store, "canvas", t.env, fetch, (b) => b.source_id === "1:2");
+  assert.deepEqual(r, { delivered: 1, pending: 0, error: null });
+  assert.ok(store.pending("canvas").some((row) => row.source_id === "1:1"));
+  hub.respond = () => 422;
+  assert.equal((await deliver(store, "canvas", t.env)).refused, true);
+  await hub.close();
+});
