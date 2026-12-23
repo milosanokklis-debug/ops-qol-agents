@@ -196,3 +196,11 @@ for (const [why, out, rc] of [["the unit is already gone", "Failed to disable un
     assert.equal(existsSync(join(dir, "ops-pc-canvas.timer")), rc === 1, "kept only while the disable must be tried again");
   });
 }
+
+test("the Canvas service has a start timeout as a backstop; the other feeds have none", async () => {
+  const t = testEnv();
+  setLane(t.env, "personal");
+  const u = units((await run(t.env, "install", "--print")).out);
+  assert.match(u.get("ops-pc-canvas.service")!, /^\[Service\]\n(?:[^[\n].*\n)*TimeoutStartSec=1h$/m);
+  for (const n of ["email", "scholarships"]) assert.doesNotMatch(u.get(`ops-pc-${n}.service`)!, /TimeoutStartSec/);
+});
