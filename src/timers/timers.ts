@@ -75,9 +75,11 @@ export function timerUnits(env: Env, applied?: Record<AgentName, AgentVersion>, 
 
 /** A feed's service unit: one run. */
 export function serviceUnit(env: Env, feed: AgentName): Unit {
+  // A oneshot has no start timeout by default, and a run that hangs blocks every later one.
+  const limit = feed === "canvas" ? ["TimeoutStartSec=1h"] : [];
   return {
     name: `ops-pc-${feed}.service`,
-    text: ["[Unit]", `Description=ops-pc ${feed} feed (one run)`, "", "[Service]", "Type=oneshot", ...serviceLines(env, `${feed} run`), ""].join("\n"),
+    text: ["[Unit]", `Description=ops-pc ${feed} feed (one run)`, "", "[Service]", "Type=oneshot", ...limit, ...serviceLines(env, `${feed} run`), ""].join("\n"),
   };
 }
 
