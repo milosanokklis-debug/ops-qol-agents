@@ -9,7 +9,7 @@ import { sendConnections } from "../common/connections.ts";
 import { deliver, taskLane, type DeliverResult } from "../common/deliver.ts";
 import { runModel, ModelError } from "../common/model.ts";
 import { openReader, type ReadOnlyPage } from "./browser.ts";
-import { checkCounts, mapCourse, parseCourses } from "./parse.ts";
+import { checkCounts, mapCourse, ParseError, parseCourses } from "./parse.ts";
 import { SignInError } from "./signin.ts";
 import { canvasSettings, DEFAULT_LABEL, listCanvasAccounts } from "./settings.ts";
 import { contextBlock, loadSettings, type Loaded } from "../common/agent-settings.ts";
@@ -42,6 +42,7 @@ export async function readCanvas(env: Env, label = DEFAULT_LABEL, canvasUrl?: st
       await r.page.goto(`${s.canvasUrl}/courses/${c.id}/assignments`);
       checkResponses(r.page);
       await checkSignedIn(r.page, s.canvasUrl);
+      checkList(r.page, c.id);
       const m = mapCourse(c, r.page.json(), s.timeZone, taskLane(env));
       out.tasks.push(...m.tasks);
       out.assignments += m.assignments;
@@ -64,6 +65,16 @@ function checkResponses(page: ReadOnlyPage): void {
     const errors = (j.body as { errors?: unknown } | null)?.errors;
     if (j.operations && Array.isArray(errors) && errors.length > 0) throw new TransientError("Canvas GraphQL answered errors");
   }
+}
+
+/** Every course's assignment list must have loaded, or the run would pass with that course missing. */
+function checkList(page: ReadOnlyPage, course: string): void {
+  const got = page.json().filter((j) => j.path.split("?")[0] === `/api/v1/courses/${course}/assignment_groups`);
+  if (got.some((j) => j.status >= 200 && j.status < 300 && Array.isArray(j.body))) return;
+  const text = `the assignment list of course ${course} did not load`;
+  // Elsewhere, or answered with something else: the page changed. No answer collected: worth another read.
+  if (got.length > 0 || new URL(page.url()).pathname !== `/courses/${course}/assignments`) throw new ParseError(text);
+  throw new TransientError(text);
 }
 
 /** A session saved by `canvas login` that holds at least one cookie. A damaged file is no session. */
