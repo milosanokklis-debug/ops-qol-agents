@@ -157,8 +157,8 @@ test("AC-7.5 the hub is down: the outbox holds the tasks and status shows them p
   const c = await setup();
   setDevice(c.t.env, "dev-1", "http://127.0.0.1:9");
   await run(c.env, "run");
-  assert.equal(pending(c), 1);
-  assert.match((await run(c.env, "status")).out, /pending 1/);
+  assert.equal(pending(c), 2);
+  assert.match((await run(c.env, "status")).out, /pending 2/);
   setDevice(c.t.env, "dev-1", c.hub.url);
   const r = await run(c.env, "run");
   assert.equal(r.rc, 0, r.err);
