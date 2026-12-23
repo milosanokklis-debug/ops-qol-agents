@@ -33,6 +33,10 @@ export interface FakeCanvas {
   stall?: { path: string; times: number; midBody?: boolean };
   /** The next `times` requests of `path` answer `status` with an HTML error page, as an outage does. */
   pageFailure?: { path: string; status: number; times: number };
+  /** The next `times` requests of `path` get a closed connection: no answer at all, or (midBody) headers and half a JSON body. */
+  drop?: { path: string; times: number; midBody?: boolean };
+  /** The dashboard also fetches this API path, which is never answered, and cancels the request itself. */
+  cancels?: string;
   close(): Promise<void>;
 }
 
@@ -73,6 +77,11 @@ const GRAPHQL_CALLS = `
   fetch("/api/graphql/?operationName=BadSlash&query=" + encodeURIComponent("mutation BadSlash { x }")).catch(() => {});
   fetch("/api/graphql.json?operationName=BadDotJson&query=" + encodeURIComponent("mutation BadDotJson { x }")).catch(() => {});`;
 
+const cancelled = (path: string) => `
+  const c = new AbortController();
+  fetch("${path}", { signal: c.signal }).catch(() => {});
+  setTimeout(() => c.abort(), 200);`;
+
 const page = (script: string) =>
   `<!doctype html><html><head><title>Fake Canvas</title></head><body><div id=app>loading</div><script>${script}</script></body></html>`;
 
@@ -91,6 +100,13 @@ export async function startFakeCanvas(data: FakeCanvasData = { cards: [], groups
       if (fc.stall.midBody) { res.writeHead(200, { "content-type": "application/json; charset=utf-8" }); res.write("while(1);[{"); }
       return;
     }
+    if (fc.drop?.path === p && fc.drop.times > 0) {
+      fc.drop.times--;
+      if (!fc.drop.midBody) return void req.socket.destroy();
+      res.writeHead(200, { "content-type": "application/json; charset=utf-8" });
+      return void res.write("while(1);[{", () => req.socket.destroy());
+    }
+    if (fc.cancels === p) return;
     if (fc.pageFailure?.path === p && fc.pageFailure.times > 0) {
       fc.pageFailure.times--;
       res.writeHead(fc.pageFailure.status, { "content-type": "text/html" });
@@ -146,7 +162,7 @@ export async function startFakeCanvas(data: FakeCanvasData = { cards: [], groups
     if (p === "/graphql-page") return html(page(GRAPHQL_CALLS));
     if (req.method !== "GET" && req.method !== "HEAD") { res.writeHead(200); return res.end("written"); }
     if (p === "/" && fc.dashboard === "graphql") return html(page(`fetch("/api/graphql", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ operationName: "GetUserCourseStatistics", query: "query GetUserCourseStatistics { legacyNode { _id } }" }) }).then(r => r.text());`));
-    if (p === "/") return html(page(`fetch("/api/v1/dashboard/dashboard_cards").then(r => r.text()).then(() => { document.getElementById("app").textContent = "ok"; });${WRITES}`));
+    if (p === "/") return html(page(`fetch("/api/v1/dashboard/dashboard_cards").then(r => r.text()).then(() => { document.getElementById("app").textContent = "ok"; });${fc.cancels ? cancelled(fc.cancels) : ""}${WRITES}`));
     if (p === "/api/v1/dashboard/dashboard_cards" && fc.failNext > 0) {
       fc.failNext--;
       res.writeHead(fc.failStatus, { "content-type": "application/json; charset=utf-8" });
