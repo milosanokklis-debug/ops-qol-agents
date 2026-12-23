@@ -134,3 +134,46 @@ test("partial read: a course with no assignments is not a failure", LIMIT, async
   assert.deepEqual(homework(hub), ["101:2001"]);
   assert.equal(health(hub).length, 0);
 });
+
+for (const [name, faults] of [lasting[0], lasting[1]]) {
+  test(`incident: an open task survives a partial read (${name}) and closes on a full read`, LIMIT, async () => {
+    const { hub, env } = await setup();
+    assert.equal((await canvasRun(env, { pageFailure: { path: CARDS, status: 503, times: 99 } })).rc, 1);
+    const [open] = health(hub);
+    assert.equal(open.status, "open");
+
+    const partial = await canvasRun(env, structuredClone(faults));
+    assert.equal(partial.rc, 1, partial.err);
+    assert.deepEqual(health(hub).filter((c) => c.source_id !== open.source_id || c.status !== "open"), [], "still the one open task");
+    assert.deepEqual(homework(hub), []);
+
+    const full = await canvasRun(env);
+    assert.equal(full.rc, 0, full.err);
+    const last = health(hub).at(-1)!;
+    assert.deepEqual([last.source_id, last.status], [open.source_id, "done"]);
+    assert.deepEqual(homework(hub), BOTH);
+  });
+}
+
+const PAGE = "/courses/102/assignments";
+const pageFaults: [string, (times: number) => Faults][] = [
+  ["answers HTML 502", (times) => ({ pageFailure: { path: PAGE, status: 502, times } })],
+  ["is dropped", (times) => ({ drop: { path: PAGE, times } })],
+];
+for (const [name, fault] of pageFaults) {
+  test(`incident: the page of one of two courses ${name} once: the run ends ok`, LIMIT, async () => {
+    const { hub, env } = await setup();
+    const r = await canvasRun(env, fault(1));
+    assert.equal(r.rc, 0, r.err);
+    assert.deepEqual(homework(hub), BOTH);
+    assert.equal(health(hub).length, 0);
+  });
+
+  test(`incident: the page of one of two courses ${name} every time: one open transient task`, LIMIT, async () => {
+    const { hub, env } = await setup();
+    const r = await canvasRun(env, fault(99));
+    assert.equal(r.rc, 1, r.err);
+    assert.equal(r.reads, 3);
+    assertOneOpenTask(hub, "transient");
+  });
+}
