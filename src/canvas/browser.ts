@@ -59,6 +59,7 @@ export interface Reader {
 
 export const SIGN_IN_FORM = 'form#login_form, input[name="pseudonym_session[unique_id]"], input[type="password"]';
 const IDLE_MS = 15_000;
+const CANCELLED_BY_PAGE = "net::ERR_ABORTED";
 
 /** Launch options shared by the reader and `canvas login`: the dedicated persistent profile, real Chrome. */
 export async function launchProfile(o: ReaderOptions): Promise<BrowserContext> {
@@ -166,9 +167,8 @@ export async function openReader(o: ReaderOptions): Promise<Reader> {
     reads.add(read);
   };
   ctx.on("response", onResponse);
-  // A dropped connection or a body cut off mid-way. net::ERR_ABORTED is the page or a navigation cancelling its own request.
   ctx.on("requestfailed", (req) => {
-    if (isDataRequest(req) && !abortedHere.has(req) && req.failure()?.errorText !== "net::ERR_ABORTED") failures.push("Canvas API request failed");
+    if (isDataRequest(req) && !abortedHere.has(req) && req.failure()?.errorText !== CANCELLED_BY_PAGE) failures.push("Canvas API request failed");
   });
 
   if (o.sessionFile && existsSync(o.sessionFile)) {

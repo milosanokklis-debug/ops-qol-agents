@@ -69,7 +69,8 @@ const lasting: [string, Faults][] = [
   ["an HTML 502 on assignment_groups", { pageFailure: { path: GROUPS, status: 502, times: 99 } }],
   ["a dropped assignment_groups request", { drop: { path: GROUPS, times: 99 } }],
   ["an assignment_groups body cut off mid-way", { drop: { path: GROUPS, times: 99, midBody: true } }],
-  ["an HTML 503 on dashboard_cards", { pageFailure: { path: CARDS, status: 503, times: 99 } }],
+  ["a dropped students/submissions request", { drop: { path: "/api/v1/courses/102/students/submissions", times: 99 } }],
+  ["an HTML 503 on dashboard_cards",{ pageFailure: { path: CARDS, status: 503, times: 99 } }],
 ];
 for (const [name, faults] of lasting) {
   test(`unseen failure: ${name} that lasts ends with one open transient task`, LIMIT, async () => {
