@@ -28,6 +28,7 @@ async function setup(dashboard: "cards" | "graphql", failNext: number) {
   fc.mode = "signed-in";
   fc.dashboard = dashboard;
   fc.failNext = failNext;
+  fc.pageFailure = undefined;
   fc.requests.length = 0;
   fc.graphql.length = 0;
   const t = testEnv();
@@ -94,4 +95,48 @@ test("step 2: withRetry backs off 2 s then 4 s with jitter and retries only tran
   await assert.rejects(withRetry(async () => { calls++; throw new Error("other"); }, { attempts: 3, baseMs: 0, sleep }), /other/);
   assert.equal(calls, 1, "a non-transient error is not retried");
   assert.equal(await withRetry(async () => 7, { attempts: 3, baseMs: 0, sleep }), 7);
+});
+
+const pageLoads = (path: string) => fc.requests.filter((r) => r === `GET ${path}`).length;
+
+for (const [status, path] of [[503, "/"], [502, "/"], [429, "/"], [503, "/courses/101/assignments"]] as const) {
+  test(`html outage: one ${status} page on ${path} is retried; the run succeeds with no health task`, async () => {
+    const { hub, env } = await setup("cards", 0);
+    fc.pageFailure = { path, status, times: 1 };
+    const r = await canvasRun(env);
+    assert.equal(r.rc, 0, r.err);
+    assert.equal(pageLoads(path), 2);
+    assert.equal(hub.calls.filter((c) => c.source_id === "101:2001").length, 1);
+    assert.equal(health(hub).length, 0);
+  });
+}
+
+for (const path of ["/", "/courses/101/assignments"]) {
+  test(`html outage: a persistent 503 page on ${path} ends with one open transient task`, async () => {
+    const { hub, env } = await setup("cards", 0);
+    fc.pageFailure = { path, status: 503, times: 99 };
+    const r = await canvasRun(env);
+    assert.equal(r.rc, 1);
+    assert.equal(pageLoads(path), 3);
+    const h = health(hub);
+    assert.equal(h.length, 1);
+    assert.equal(h[0].status, "open");
+    assert.equal(h[0].meta.error_class, "transient");
+    assert.equal(h[0].meta.error, "Canvas page answered 503");
+    assert.equal(h[0].meta.next_step, "Nothing if the next run succeeds; else check the PC's network and Canvas status");
+  });
+}
+
+test("html outage: a 200 page with no courses is still a parse failure, read once", async () => {
+  const { hub, env } = await setup("cards", 0);
+  const cards = fc.data.cards;
+  fc.data.cards = [];
+  try {
+    const r = await canvasRun(env);
+    assert.equal(r.rc, 1);
+  } finally {
+    fc.data.cards = cards;
+  }
+  assert.equal(pageLoads("/"), 1);
+  assert.equal(health(hub)[0].meta.error_class, "parse");
 });

@@ -31,6 +31,8 @@ export interface FakeCanvas {
   data: FakeCanvasData;
   /** The next `times` requests of `path` are never finished: no answer at all, or (midBody) headers and half a JSON body. */
   stall?: { path: string; times: number; midBody?: boolean };
+  /** The next `times` requests of `path` answer `status` with an HTML error page, as an outage does. */
+  pageFailure?: { path: string; status: number; times: number };
   close(): Promise<void>;
 }
 
@@ -88,6 +90,11 @@ export async function startFakeCanvas(data: FakeCanvasData = { cards: [], groups
       fc.stall.times--;
       if (fc.stall.midBody) { res.writeHead(200, { "content-type": "application/json; charset=utf-8" }); res.write("while(1);[{"); }
       return;
+    }
+    if (fc.pageFailure?.path === p && fc.pageFailure.times > 0) {
+      fc.pageFailure.times--;
+      res.writeHead(fc.pageFailure.status, { "content-type": "text/html" });
+      return res.end("<!doctype html><html><body><h1>Canvas is unavailable</h1></body></html>");
     }
     if (p === "/login/canvas") {
       return html(`<!doctype html><html><body><form id="login_form" action="/login/canvas" method="post">
