@@ -226,10 +226,6 @@ async function runLabel(label: string, store: Store | null, io: Io, loaded: Load
   return 0;
 }
 
-/**
- * Sends the homework first, so an open incident is closed only after it arrived and a failed delivery opens or updates one.
- * Then sends the feed-health tasks. The counts cover both; the homework's error wins.
- */
 async function deliverReportingHealth(store: Store, label: string, env: Env): Promise<DeliverResult> {
   const work = await deliver(store, AGENT, env, fetch, (t) => !isFeedHealth(t));
   if (work.error) reportFailure(store, label, taskLane(env), deliveryFailure(work.refused === true));
