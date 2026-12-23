@@ -123,7 +123,7 @@ before the rename keep their `ops-pc-agents:` names; new ones get `ops-qol-agent
 | `ops-pc scholarships run` | Runs the scout (`claude -p` with WebSearch and WebFetch only), dedupes links, queues new application Tasks and delivers. |
 | `ops-pc scholarships status` | Reads the outbox: last run, matches, pending. Never calls the hub. |
 | `ops-pc timers install --print` | Prints the systemd user units. Writes nothing. |
-| `ops-pc timers install` | Writes the units to `~/.config/systemd/user/` and enables the timers on each feed's schedule from its settings (defaults: Canvas 05:30, email 06:00 and 12:00, scout Mondays 07:00, local time; a paused feed's timer is disabled) and `ops-pc-sync.timer` (every minute). Outside the personal lane it removes the Canvas and email units instead. |
+| `ops-pc timers install` | Writes the units to `~/.config/systemd/user/` and enables the timers on each feed's schedule from its settings (defaults: Canvas 05:30, email 06:00 and 12:00, scout Mondays 07:00, local time; a paused feed's timer is disabled) and `ops-pc-sync.timer` (every minute). Outside the personal lane it removes the Canvas and email units instead. The Canvas service is stopped if a run takes over 1 h (`TimeoutStartSec`); a PC installed earlier gets that limit by running this again. |
 | `ops-pc sync` | Run by `ops-pc-sync.timer` every minute: seeds the hub with the defaults, applies a changed schedule, pause or settings version from the website, starts a run-now request (`systemctl --user start --no-block`), reports each timer's next run. Follows the lane the hub has this device in: outside personal it removes the Canvas and email units, back on personal it restores them. A hub before contract v3.73 answers 404 and nothing changes. |
 | `ops-pc timers status` | `systemctl --user list-timers` for the ops-pc timers. |
 | `ops-pc concierge ask [--conversation <id>] <text>` | One concierge turn without the server. Reads and writes the hub like the service does. |
@@ -309,6 +309,7 @@ Notes and links reach the model as a fenced data block, never as instructions. E
 | `OPS_PC_SECRET_STORE` | `auto` (keychain, else 0600 files); `keychain` or `file` force one |
 | `OPS_PC_CANVAS_URL` | `https://champlain.instructure.com` |
 | `OPS_PC_CANVAS_PROFILE`, `OPS_PC_BROWSER_CHANNEL`, `OPS_PC_TZ` | state dir profile, `chrome`, system zone |
+| `OPS_PC_CANVAS_GOTO_TIMEOUT_MS` | 30000: the longest wait for a Canvas page to load and for its data to finish; then the read is retried |
 | `OPS_PC_CLAUDE_BIN`, `OPS_PC_MODEL`, `OPS_PC_MODEL_TIMEOUT_MS` | `claude`, `sonnet`, 300000 |
 | `OPS_PC_OAUTH_REDIRECT`, `OPS_PC_OAUTH_TIMEOUT_SEC`, `OPS_PC_NO_BROWSER` | `http://localhost:8740/oauth2callback`, 300, unset (opens the browser with xdg-open) |
 | `OPS_PC_EMAIL_LOOKBACK_DAYS`, `OPS_PC_EMAIL_MAX_THREADS`, `OPS_PC_EMAIL_RETRY_BASE_MS` | 7, 500, 500 |

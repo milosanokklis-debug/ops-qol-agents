@@ -5,6 +5,8 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { isSignInPage } from "./signin.ts";
 import { checkGraphqlRequest, isGraphqlLike } from "./graphql.ts";
+import { TransientError } from "./errors.ts";
+import { DEFAULT_GOTO_TIMEOUT_MS } from "./settings.ts";
 import { dirname } from "node:path";
 import { chromium, type BrowserContext, type Response } from "playwright";
 
@@ -44,6 +46,8 @@ export interface ReaderOptions {
   headless?: boolean;
   /** Canvas session cookies saved by `canvas login`; added before the first page, saved back on close. */
   sessionFile?: string;
+  /** Longest wait for a page to load, and for each thing asked of it afterwards. */
+  gotoTimeoutMs?: number;
 }
 
 export interface Reader {
@@ -84,8 +88,21 @@ export async function launchProfile(o: ReaderOptions): Promise<BrowserContext> {
   return ctx;
 }
 
+async function within<T>(promise: Promise<T>, ms: number, failure: string): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new TransientError(failure)), ms);
+  });
+  try {
+    return await Promise.race([promise, late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function openReader(o: ReaderOptions): Promise<Reader> {
   const origin = new URL(o.canvasUrl).origin;
+  const timeoutMs = o.gotoTimeoutMs ?? DEFAULT_GOTO_TIMEOUT_MS;
   const ctx = await launchProfile(o);
   const collected: CollectedJson[] = [];
   const aborted: AbortedRequest[] = [];
@@ -151,17 +168,21 @@ export async function openReader(o: ReaderOptions): Promise<Reader> {
   const restored = ctx.pages();
   const pw = await ctx.newPage();
   for (const p of restored) await p.close();
+  const hasSignInForm = async () => (await within(pw.locator(SIGN_IN_FORM).count(), timeoutMs, "Canvas page did not answer")) > 0;
+  let loaded = false;
   const page: ReadOnlyPage = {
     async goto(url) {
       if (new URL(url).origin !== origin) throw new Error("the reader only opens Canvas pages");
-      await pw.goto(url, { waitUntil: "load" });
+      loaded = false;
+      await pw.goto(url, { waitUntil: "load", timeout: timeoutMs });
       await pw.waitForLoadState("networkidle", { timeout: IDLE_MS }).catch(() => {});
-      await Promise.allSettled([...reads]);
+      await within(Promise.allSettled([...reads]), timeoutMs, "Canvas data did not finish loading");
       // Second layer: if a service worker got in anyway (say, from an old profile), stop using this profile.
       if (ctx.serviceWorkers().length > 0) throw new Error("a service worker is active in the Canvas profile; refusing to read");
+      loaded = true;
     },
     url: () => pw.url(),
-    hasSignInForm: async () => (await pw.locator(SIGN_IN_FORM).count()) > 0,
+    hasSignInForm,
     json: () => [...collected],
     aborted: () => [...aborted],
     graphqlOps: () => [...graphqlOps],
@@ -171,7 +192,7 @@ export async function openReader(o: ReaderOptions): Promise<Reader> {
     async close() {
       // Keep the saved session current (Canvas may rotate its session cookie), but only after a signed-in read.
       try {
-        if (o.sessionFile && !isSignInPage(pw.url(), o.canvasUrl, (await pw.locator(SIGN_IN_FORM).count()) > 0)) {
+        if (loaded && o.sessionFile && !isSignInPage(pw.url(), o.canvasUrl, await hasSignInForm().catch(() => true))) {
           await saveSession(ctx, o.canvasUrl, o.sessionFile);
         }
       } finally {
