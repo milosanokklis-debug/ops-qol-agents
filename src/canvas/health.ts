@@ -1,5 +1,5 @@
 // Feed health: a failed or zero-result Canvas run is reported to the hub as one important Task the website
-// shows (controller A 2, 2026-11-25). One incident per run of failures: the first failure's time names it, later
+// shows (controller A 2, 2026-11-25). A failed delivery of the homework is a failure too. One incident per run of failures: the first failure's time names it, later
 // failures update it (reportFailure re-queues it; reportSignedOut does so only when it is new or its text or class changed), and the next good run upserts it done. A later failure opens a new incident, because the
 // hub never reopens a done task by upsert (contract v2.1).
 import type { TaskInput } from "@ops-hub/client";
@@ -18,6 +18,8 @@ interface Incident {
   error_class: ErrorClass;
   next_step: string;
 }
+
+export const isFeedHealth = (t: TaskInput): boolean => t.meta?.feed_health === true;
 
 export function readIncident(store: Store, label: string): Incident | null {
   const raw = store.getState(AGENT, incidentKey(label));
@@ -59,7 +61,7 @@ export function reportSignedOut(store: Store, label: string, lane: TaskInput["la
   reportFailure(store, label, lane, f, at, true);
 }
 
-/** After a good read: queues the open incident as done and forgets it. No incident, nothing queued. */
+/** After the homework was delivered: queues the open incident as done and forgets it. No incident, nothing queued. */
 export function reportRecovered(store: Store, label: string, lane: TaskInput["lane"]): void {
   const i = readIncident(store, label);
   if (!i) return;

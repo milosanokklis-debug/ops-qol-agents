@@ -6,7 +6,7 @@ import { paths, type Env } from "../common/paths.ts";
 import { openStore, type Store } from "../common/store.ts";
 import { sendFeedHealth } from "../common/report.ts";
 import { sendConnections } from "../common/connections.ts";
-import { deliver, taskLane } from "../common/deliver.ts";
+import { deliver, taskLane, type DeliverResult } from "../common/deliver.ts";
 import { runModel, ModelError } from "../common/model.ts";
 import { openReader, type CollectedJson } from "./browser.ts";
 import { checkCounts, mapCourse, parseCourses } from "./parse.ts";
@@ -14,8 +14,8 @@ import { SignInError } from "./signin.ts";
 import { canvasSettings, DEFAULT_LABEL, listCanvasAccounts } from "./settings.ts";
 import { contextBlock, loadSettings, type Loaded } from "../common/agent-settings.ts";
 import { checkSignedIn } from "./cli.ts";
-import { reportFailure, reportRecovered, reportSignedOut } from "./health.ts";
-import { classify, TransientError } from "./errors.ts";
+import { isFeedHealth, reportFailure, reportRecovered, reportSignedOut } from "./health.ts";
+import { classify, deliveryFailure, TransientError } from "./errors.ts";
 import { withRetry } from "./retry.ts";
 
 const AGENT = "canvas";
@@ -214,8 +214,7 @@ async function runLabel(label: string, store: Store | null, io: Io, loaded: Load
   }
   await estimate(read.tasks, store, io.env, loaded.settings.context_notes);
   for (const t of read.tasks) store.queue(AGENT, t);
-  reportRecovered(store, label, taskLane(io.env));
-  const d = await deliver(store, AGENT, io.env);
+  const d = await deliverReportingHealth(store, label, io.env);
   store.recordRun({ agent: AGENT, scope, started_at: started, finished_at: new Date().toISOString(), seen: read.tasks.length, delivered: d.delivered, error: d.error, settings: loaded.source });
   // Hub error details can echo a task's fields: keep only the part before the first colon.
   await sendFeedHealth(store, s.feed, io.env, { error: d.error && `delivery stopped: ${d.error.split(":")[0]}`, items: read.tasks.length });
@@ -225,6 +224,18 @@ async function runLabel(label: string, store: Store | null, io: Io, loaded: Load
     return 1;
   }
   return 0;
+}
+
+/**
+ * Sends the homework first, so an open incident is closed only after it arrived and a failed delivery opens or updates one.
+ * Then sends the feed-health tasks. The counts cover both; the homework's error wins.
+ */
+async function deliverReportingHealth(store: Store, label: string, env: Env): Promise<DeliverResult> {
+  const work = await deliver(store, AGENT, env, fetch, (t) => !isFeedHealth(t));
+  if (work.error) reportFailure(store, label, taskLane(env), deliveryFailure(work.refused === true));
+  else reportRecovered(store, label, taskLane(env));
+  const health = await deliver(store, AGENT, env, fetch, isFeedHealth);
+  return { delivered: work.delivered + health.delivered, pending: work.pending + health.pending, error: work.error ?? health.error };
 }
 
 export function canvasStatus(io: Io): number {
