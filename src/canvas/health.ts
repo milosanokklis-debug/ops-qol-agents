@@ -1,6 +1,6 @@
 // Feed health: a failed or zero-result Canvas run is reported to the hub as one important Task the website
 // shows (controller A 2, 2026-11-25). A failed delivery of the homework is a failure too. One incident per run of failures: the first failure's time names it, later
-// failures update it (reportFailure re-queues it; reportSignedOut does so only when it is new or its text or class changed), and the next good run upserts it done. A later failure opens a new incident, because the
+// failures update it (reportFailure re-queues it; reportSignedOut does so only when it is new or its text or class changed), and the next run that delivers the homework upserts it done. A later failure opens a new incident, because the
 // hub never reopens a done task by upsert (contract v2.1).
 import type { TaskInput } from "@ops-hub/client";
 import type { Store } from "../common/store.ts";
