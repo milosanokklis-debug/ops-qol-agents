@@ -37,6 +37,8 @@ export interface FakeCanvas {
   drop?: { path: string; times: number; midBody?: boolean };
   /** The dashboard also fetches this API path, which is never answered, and cancels the request itself. */
   cancels?: string;
+  /** Requests of `path` are redirected to `to`, which is an empty page. */
+  redirect?: { path: string; to: string };
   close(): Promise<void>;
 }
 
@@ -107,6 +109,8 @@ export async function startFakeCanvas(data: FakeCanvasData = { cards: [], groups
       return void res.write("while(1);[{", () => req.socket.destroy());
     }
     if (fc.cancels === p) return;
+    if (fc.redirect?.path === p) return void res.writeHead(302, { location: fc.redirect.to }).end();
+    if (fc.redirect?.to === p) return html(page(""));
     if (fc.pageFailure?.path === p && fc.pageFailure.times > 0) {
       fc.pageFailure.times--;
       res.writeHead(fc.pageFailure.status, { "content-type": "text/html" });

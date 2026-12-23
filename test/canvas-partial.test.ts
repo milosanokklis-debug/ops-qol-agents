@@ -27,7 +27,7 @@ const LIMIT = { timeout: 90_000 };
 const CARDS = "/api/v1/dashboard/dashboard_cards";
 const GROUPS = "/api/v1/courses/102/assignment_groups";
 
-type Faults = Pick<FakeCanvas, "pageFailure" | "drop" | "cancels">;
+type Faults = Pick<FakeCanvas, "pageFailure" | "drop" | "cancels" | "redirect">;
 
 async function setup() {
   const t = testEnv();
@@ -44,7 +44,7 @@ async function setup() {
 }
 
 async function canvasRun(env: Record<string, string | undefined>, faults: Faults = {}) {
-  Object.assign(fc, { pageFailure: undefined, drop: undefined, cancels: undefined, ...faults });
+  Object.assign(fc, { pageFailure: undefined, drop: undefined, cancels: undefined, redirect: undefined, ...faults });
   fc.requests.length = 0;
   const io = captureIo(env);
   const rc = await main(["canvas", "run"], io);
@@ -98,4 +98,39 @@ test("unseen failure: an API request the page cancels itself is not a failure", 
   assert.equal(r.rc, 0, r.err);
   assert.equal(r.reads, 1);
   assert.deepEqual(homework(hub), BOTH);
+});
+
+const unlisted: [string, string, Partial<FakeCanvas["data"]> & Faults][] = [
+  ["answers an HTML 404", "transient", { pageFailure: { path: GROUPS, status: 404, times: 99 } }],
+  ["answers an object, not a list", "parse", { groups: { ...fc.data.groups, "102": { message: "unavailable" } as unknown as unknown[] } }],
+  ["is never asked for: the course page redirects to the course home", "parse", { redirect: { path: "/courses/102/assignments", to: "/courses/102" } }],
+];
+for (const [name, errorClass, { groups, ...faults }] of unlisted) {
+  test(`partial read: a course whose assignment list ${name} fails the run`, LIMIT, async () => {
+    const { hub, env } = await setup();
+    const listed = fc.data.groups;
+    if (groups) fc.data.groups = groups;
+    try {
+      const r = await canvasRun(env, structuredClone(faults));
+      assert.equal(r.rc, 1, r.err);
+      assert.match(r.err, /the assignment list of course 102 did not load/);
+    } finally {
+      fc.data.groups = listed;
+    }
+    assertOneOpenTask(hub, errorClass);
+  });
+}
+
+test("partial read: a course with no assignments is not a failure", LIMIT, async () => {
+  const { hub, env } = await setup();
+  const listed = fc.data.groups;
+  fc.data.groups = { ...listed, "102": [] };
+  try {
+    const r = await canvasRun(env);
+    assert.equal(r.rc, 0, r.err);
+  } finally {
+    fc.data.groups = listed;
+  }
+  assert.deepEqual(homework(hub), ["101:2001"]);
+  assert.equal(health(hub).length, 0);
 });
