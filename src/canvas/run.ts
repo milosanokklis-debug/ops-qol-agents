@@ -8,8 +8,8 @@ import { sendFeedHealth } from "../common/report.ts";
 import { sendConnections } from "../common/connections.ts";
 import { deliver, taskLane, type DeliverResult } from "../common/deliver.ts";
 import { runModel, ModelError } from "../common/model.ts";
-import { openReader, type CollectedJson } from "./browser.ts";
-import { checkCounts, mapCourse, parseCourses } from "./parse.ts";
+import { openReader, type ReadOnlyPage } from "./browser.ts";
+import { checkCounts, mapCourse, ParseError, parseCourses } from "./parse.ts";
 import { SignInError } from "./signin.ts";
 import { canvasSettings, DEFAULT_LABEL, listCanvasAccounts } from "./settings.ts";
 import { contextBlock, loadSettings, type Loaded } from "../common/agent-settings.ts";
@@ -34,14 +34,15 @@ export async function readCanvas(env: Env, label = DEFAULT_LABEL, canvasUrl?: st
   const r = await openReader({ ...s, headless: true });
   try {
     await r.page.goto(s.canvasUrl + "/");
-    checkResponses(r.page.json());
+    checkResponses(r.page);
     await checkSignedIn(r.page, s.canvasUrl);
     const courses = parseCourses(r.page.json());
     const out: ReadResult = { tasks: [], courses: courses.length, assignments: 0, unparsed: 0 };
     for (const c of courses) {
       await r.page.goto(`${s.canvasUrl}/courses/${c.id}/assignments`);
-      checkResponses(r.page.json());
+      checkResponses(r.page);
       await checkSignedIn(r.page, s.canvasUrl);
+      checkList(r.page, c.id);
       const m = mapCourse(c, r.page.json(), s.timeZone, taskLane(env));
       out.tasks.push(...m.tasks);
       out.assignments += m.assignments;
@@ -54,14 +55,24 @@ export async function readCanvas(env: Env, label = DEFAULT_LABEL, canvasUrl?: st
   }
 }
 
-/** What the pages loaded says Canvas failed: an API 401 is a sign-in; 429, 5xx or GraphQL errors are transient. */
-function checkResponses(json: CollectedJson[]): void {
+/** What the pages loaded says Canvas failed: an API 401 is a sign-in; a failed API request or GraphQL errors are transient. */
+function checkResponses(page: ReadOnlyPage): void {
+  const json = page.json();
+  if (json.some((j) => j.status === 401 && j.path.startsWith("/api/v1/"))) throw new SignInError("Canvas API answered 401");
+  const [failed] = page.failures();
+  if (failed) throw new TransientError(failed);
   for (const j of json) {
-    if (j.status === 401 && j.path.startsWith("/api/v1/")) throw new SignInError("Canvas API answered 401");
-    if (j.status === 429 || j.status >= 500) throw new TransientError(`Canvas API answered ${j.status}`);
     const errors = (j.body as { errors?: unknown } | null)?.errors;
     if (j.operations && Array.isArray(errors) && errors.length > 0) throw new TransientError("Canvas GraphQL answered errors");
   }
+}
+
+function checkList(page: ReadOnlyPage, course: string): void {
+  const got = page.json().filter((j) => j.path.split("?")[0] === `/api/v1/courses/${course}/assignment_groups`);
+  if (got.some((j) => j.status >= 200 && j.status < 300 && Array.isArray(j.body))) return;
+  const text = `the assignment list of course ${course} did not load`;
+  if (got.length > 0 || new URL(page.url()).pathname !== `/courses/${course}/assignments`) throw new ParseError(text);
+  throw new TransientError(text);
 }
 
 /** A session saved by `canvas login` that holds at least one cookie. A damaged file is no session. */
